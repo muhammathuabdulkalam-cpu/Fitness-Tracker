@@ -1,0 +1,6 @@
+{
+  "name": "StrideForge",
+  "description": "Personal fitness tracker with live motion step counter, multi-unit real-time food calorie calculator, custom gym workout logger, daily weight monitor, and Cult Smart Scale AI analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "AfzyFit Fitness Tracker",
+  "short_name": "AfzyFit",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/afzyfit-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

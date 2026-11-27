@@ -1,0 +1,743 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private fitness profile, body stats, targets, and profile avatar.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "age": {
+          "type": "number"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other"]
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "currentWeightKg": {
+          "type": "number"
+        },
+        "goalWeightKg": {
+          "type": "number"
+        },
+        "activityLevel": {
+          "type": "string",
+          "enum": ["sedentary", "lightly_active", "moderately_active", "very_active"]
+        },
+        "dailyStepGoal": {
+          "type": "number"
+        },
+        "weeklyPaceKg": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "age",
+        "gender",
+        "heightCm",
+        "currentWeightKg",
+        "goalWeightKg",
+        "activityLevel",
+        "dailyStepGoal",
+        "weeklyPaceKg",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailySteps": {
+      "title": "DailySteps",
+      "description": "Real-time daily step total and recorded accelerometer/manual sessions for a single date.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "totalSteps": {
+          "type": "number"
+        },
+        "sessions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "date", "totalSteps", "sessions", "createdAt", "updatedAt"]
+    },
+    "FoodLog": {
+      "title": "FoodLog",
+      "description": "Individual logged food item with multi-unit quantity and real-time calculated macros.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "meal": {
+          "type": "string",
+          "enum": ["breakfast", "morning_snack", "lunch", "evening_snack", "dinner"]
+        },
+        "foodId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "foodName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["g", "kg", "oz", "lb", "ml", "piece", "bowl", "cup", "plate", "tbsp", "tsp", "slice", "scoop", "glass"]
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "gramsEquivalent": {
+          "type": "number"
+        },
+        "calories": {
+          "type": "number"
+        },
+        "protein": {
+          "type": "number"
+        },
+        "carbs": {
+          "type": "number"
+        },
+        "fat": {
+          "type": "number"
+        },
+        "fiber": {
+          "type": "number"
+        },
+        "per100g": {
+          "type": "object"
+        },
+        "unitWeights": {
+          "type": "object"
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "date",
+        "meal",
+        "foodId",
+        "foodName",
+        "category",
+        "unit",
+        "quantity",
+        "gramsEquivalent",
+        "calories",
+        "protein",
+        "carbs",
+        "fat",
+        "fiber",
+        "per100g",
+        "unitWeights",
+        "timestamp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomFood": {
+      "title": "CustomFood",
+      "description": "User-created or AI-analyzed custom food catalog entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "per100g": {
+          "type": "object"
+        },
+        "unitWeights": {
+          "type": "object"
+        },
+        "defaultUnit": {
+          "type": "string",
+          "enum": ["g", "kg", "oz", "lb", "ml", "piece", "bowl", "cup", "plate", "tbsp", "tsp", "slice", "scoop", "glass"]
+        },
+        "defaultQuantity": {
+          "type": "number"
+        },
+        "servingNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "type": "string",
+          "enum": ["database", "ai", "custom"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "category",
+        "per100g",
+        "unitWeights",
+        "defaultUnit",
+        "defaultQuantity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyWorkout": {
+      "title": "DailyWorkout",
+      "description": "Gym workout session for a specific date with logged sets, reps, weights, and notes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "routineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "exercises": {
+          "type": "array"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "date", "routineName", "exercises", "notes", "createdAt", "updatedAt"]
+    },
+    "WorkoutRoutine": {
+      "title": "WorkoutRoutine",
+      "description": "Saved custom gym routine template.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "focus": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "exercises": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "id", "name", "focus", "exercises", "createdAt", "updatedAt"]
+    },
+    "CustomExercise": {
+      "title": "CustomExercise",
+      "description": "User-created custom gym exercise.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "muscleGroup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["strength", "cardio", "core", "hiit"]
+        },
+        "met": {
+          "type": "number"
+        },
+        "defaultSets": {
+          "type": "number"
+        },
+        "defaultReps": {
+          "type": "number"
+        },
+        "defaultWeightKg": {
+          "type": "number"
+        },
+        "defaultDurationMin": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "muscleGroup",
+        "category",
+        "met",
+        "defaultSets",
+        "defaultReps",
+        "defaultWeightKg",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WeightEntry": {
+      "title": "WeightEntry",
+      "description": "Daily body weight and optional body composition measurements.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "bmi": {
+          "type": "number"
+        },
+        "healthScore": {
+          "type": "number"
+        },
+        "bodyType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "bodyFatPercent": {
+          "type": "number"
+        },
+        "muscleMassKg": {
+          "type": "number"
+        },
+        "skeletalMuscleKg": {
+          "type": "number"
+        },
+        "leanBodyMassKg": {
+          "type": "number"
+        },
+        "boneMassKg": {
+          "type": "number"
+        },
+        "visceralFat": {
+          "type": "number"
+        },
+        "subcutaneousFatKg": {
+          "type": "number"
+        },
+        "bodyWaterPercent": {
+          "type": "number"
+        },
+        "proteinPercent": {
+          "type": "number"
+        },
+        "bmrKcal": {
+          "type": "number"
+        },
+        "metabolicAge": {
+          "type": "number"
+        },
+        "idealWeightKg": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "cult_scale"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "id", "date", "weightKg", "source", "createdAt", "updatedAt"]
+    },
+    "CultAnalysis": {
+      "title": "CultAnalysis",
+      "description": "AI-analyzed Cult Smart Scale report with goal weight roadmap and action plan.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "analyzedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "extractedMetrics": {
+          "type": "object"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "goalRoadmap": {
+          "type": "object"
+        },
+        "metricAssessments": {
+          "type": "array"
+        },
+        "actionPlan": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "analyzedAt",
+        "extractedMetrics",
+        "summary",
+        "goalRoadmap",
+        "metricAssessments",
+        "actionPlan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailySummary": {
+      "title": "DailySummary",
+      "description": "AI end-of-day fitness summary cached per date.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "headline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "verdict": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "highlights": {
+          "type": "array"
+        },
+        "tomorrowPlan": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "headline",
+        "verdict",
+        "highlights",
+        "tomorrowPlan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransformationPhoto": {
+      "title": "TransformationPhoto",
+      "description": "Dated body transformation progress photo with optional weight and note.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 350000
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "id", "date", "photoUrl", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user fitness profile and avatar URL owned strictly by {userId}."
+    },
+    "/users/{userId}/steps/{dateId}": {
+      "schema": { "$ref": "#/entities/DailySteps" },
+      "description": "Real-time daily step counter totals and walking sessions."
+    },
+    "/users/{userId}/foodLogs/{entryId}": {
+      "schema": { "$ref": "#/entities/FoodLog" },
+      "description": "Multi-unit food diary entries logged per date and meal."
+    },
+    "/users/{userId}/customFoods/{foodId}": {
+      "schema": { "$ref": "#/entities/CustomFood" },
+      "description": "Custom and AI-scanned food catalog entries."
+    },
+    "/users/{userId}/workouts/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyWorkout" },
+      "description": "Daily gym workout sets, reps, weights, and cardio durations."
+    },
+    "/users/{userId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/WorkoutRoutine" },
+      "description": "Saved custom gym workout splits."
+    },
+    "/users/{userId}/customExercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/CustomExercise" },
+      "description": "Custom exercises added by the user."
+    },
+    "/users/{userId}/weights/{entryId}": {
+      "schema": { "$ref": "#/entities/WeightEntry" },
+      "description": "Daily weight and Cult Smart Scale body composition entries."
+    },
+    "/users/{userId}/cultAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/CultAnalysis" },
+      "description": "Saved Cult Smart Scale AI analysis reports and roadmaps."
+    },
+    "/users/{userId}/dailySummaries/{dateId}": {
+      "schema": { "$ref": "#/entities/DailySummary" },
+      "description": "AI-generated end-of-day fitness reviews."
+    },
+    "/users/{userId}/transformations/{photoId}": {
+      "schema": { "$ref": "#/entities/TransformationPhoto" },
+      "description": "Dated body transformation progress pictures."
+    }
+  }
+}
