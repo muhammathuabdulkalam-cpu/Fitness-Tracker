@@ -173,6 +173,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [manualFormError, setManualFormError] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const targets = calculateDailyTargets(profile);
@@ -745,30 +746,57 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         {/* 1. MEAL PHOTO UPLOAD & AUTO-CALORIE SCANNER */}
         {inputMode === 'photo' && (
           <div role="tabpanel" aria-labelledby="food-tab-photo" className="space-y-3">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => void handleImageUpload(e)}
+              style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => void handleImageUpload(e)}
+              style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
+            />
+
             {!aiImagePreview ? (
-              <div className="relative">
-                <label
-                  htmlFor="meal-photo-upload"
-                  className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-zinc-700 hover:border-red-500 bg-[#18181E] rounded-2xl p-6 cursor-pointer transition-colors min-h-[148px] text-center"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center">
-                    <ImagePlus className="w-5 h-5 text-red-400" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      Automatically detects food items &amp; calculates calories + macros
-                    </p>
-                  </div>
-                </label>
-                <input
-                  id="meal-photo-upload"
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => void handleImageUpload(e)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
+              <div className="border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 text-center space-y-3.5">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center">
+                  <ImagePlus className="w-5 h-5 text-red-400" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Automatically detects food items &amp; calculates calories + macros
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="min-h-[46px] px-3 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    Take Photo
+                  </motion.button>
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#09090B] border border-white/15 hover:border-red-500/60 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <ImagePlus className="w-4 h-4 text-red-400 shrink-0" />
+                    Choose Photo
+                  </motion.button>
+                </div>
               </div>
             ) : (
               <div className="p-3 rounded-2xl bg-[#18181E] border border-red-500/30 space-y-3">
@@ -791,21 +819,13 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <div className="relative">
-                      <label
-                        htmlFor="meal-photo-change"
-                        className="inline-flex items-center justify-center min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#09090B] border border-white/10 text-zinc-200 hover:border-red-500/50 rounded-xl cursor-pointer"
-                      >
-                        Change
-                      </label>
-                      <input
-                        id="meal-photo-change"
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => void handleImageUpload(e)}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#09090B] border border-white/10 text-zinc-200 hover:border-red-500/50 rounded-xl"
+                    >
+                      Change
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CartesianGrid,
@@ -115,6 +115,7 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const [analyzingCult, setAnalyzingCult] = useState(false);
   const [cultError, setCultError] = useState<string | null>(null);
   const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
+  const cultFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const mergedMetrics = useMemo(() => {
     const ext = activeAnalysis?.extractedMetrics;
@@ -976,52 +977,53 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
 
             <form onSubmit={handleAnalyzeCultReport} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2">
-                <div className="relative">
-                  <label
-                    htmlFor="cult-report-upload"
-                    className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 cursor-pointer hover:border-red-500 transition-colors min-h-[156px]"
-                  >
-                    {reportPreviewUrl ? (
-                      <img
-                        src={reportPreviewUrl}
-                        alt="Cult Smart Scale report preview"
-                        className="max-h-36 object-contain rounded-xl"
-                      />
-                    ) : reportFileName && reportFileMime === 'application/pdf' ? (
-                      <>
-                        <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center">
-                          <FileText className="w-6 h-6 text-red-400" />
-                        </div>
-                        <span className="text-sm font-semibold text-white text-center break-all px-2">
-                          {reportFileName}
-                        </span>
-                        <span className="text-xs text-emerald-400 font-medium">
-                          PDF Ready · Tap Analyze Below
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <FileUp className="w-6 h-6 text-red-500" />
-                        <span className="text-sm font-semibold text-white text-center">
-                          {reportFileName ? reportFileName : 'Upload Cult Smart Scale PDF or Image'}
-                        </span>
-                        <span className="text-xs text-zinc-400 text-center">
-                          PDF report, PNG, or JPG screenshot from Cult app
-                        </span>
-                      </>
-                    )}
-                  </label>
-                  <input
-                    id="cult-report-upload"
-                    type="file"
-                    accept="application/pdf,.pdf,image/*"
-                    onChange={(e) => {
-                      handleReportFileSelect(e);
-                      e.target.value = '';
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                </div>
+                <input
+                  ref={cultFileInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf,image/*"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(e) => {
+                    handleReportFileSelect(e);
+                    e.target.value = '';
+                  }}
+                  style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
+                />
+                <button
+                  type="button"
+                  onClick={() => cultFileInputRef.current?.click()}
+                  className="w-full flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 cursor-pointer hover:border-red-500 transition-colors min-h-[156px]"
+                >
+                  {reportPreviewUrl ? (
+                    <img
+                      src={reportPreviewUrl}
+                      alt="Cult Smart Scale report preview"
+                      className="max-h-36 object-contain rounded-xl"
+                    />
+                  ) : reportFileName && reportFileMime === 'application/pdf' ? (
+                    <>
+                      <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center">
+                        <FileText className="w-6 h-6 text-red-400" />
+                      </div>
+                      <span className="text-sm font-semibold text-white text-center break-all px-2">
+                        {reportFileName}
+                      </span>
+                      <span className="text-xs text-emerald-400 font-medium">
+                        PDF Ready · Tap Analyze Below
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <FileUp className="w-6 h-6 text-red-500" />
+                      <span className="text-sm font-semibold text-white text-center">
+                        {reportFileName ? reportFileName : 'Upload Cult Smart Scale PDF or Image'}
+                      </span>
+                      <span className="text-xs text-zinc-400 text-center">
+                        PDF report, PNG, or JPG screenshot from Cult app
+                      </span>
+                    </>
+                  )}
+                </button>
                 {reportFileName && (
                   <button
                     type="button"

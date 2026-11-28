@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Calendar, Camera, ImagePlus, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
 import type { TransformationPhoto } from '../types/fitness';
@@ -39,6 +39,7 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<TransformationPhoto | null>(null);
+  const photoPickerRef = useRef<HTMLInputElement | null>(null);
 
   const sortedPhotos = useMemo(
     () => [...photos].sort((a, b) => a.date.localeCompare(b.date)),
@@ -128,10 +129,20 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
         <form onSubmit={handleUploadSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Photo Picker */}
-            <div className="relative">
-              <label
-                htmlFor="transformation-photo-input"
-                className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 cursor-pointer hover:border-red-500 transition-colors min-h-[176px] overflow-hidden"
+            <div>
+              <input
+                ref={photoPickerRef}
+                type="file"
+                accept="image/*"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={handleFileChange}
+                style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
+              />
+              <button
+                type="button"
+                onClick={() => photoPickerRef.current?.click()}
+                className="w-full flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 cursor-pointer hover:border-red-500 transition-colors min-h-[176px] overflow-hidden"
               >
                 {previewUrl ? (
                   <img
@@ -152,14 +163,7 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
                     </span>
                   </>
                 )}
-              </label>
-              <input
-                id="transformation-photo-input"
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
+              </button>
             </div>
 
             {/* Date, Weight & Note Inputs */}
