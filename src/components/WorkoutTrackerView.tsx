@@ -392,6 +392,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const [weekSelectedDayISO, setWeekSelectedDayISO] = useState<string | null>(null);
   const [inspectedRecordDate, setInspectedRecordDate] = useState<string>(selectedDate);
   const [expandedExerciseIds, setExpandedExerciseIds] = useState<Record<string, boolean>>({});
+  const [showTopDayWorkouts, setShowTopDayWorkouts] = useState<boolean>(true);
   const [confirmClearDay, setConfirmClearDay] = useState(false);
   const [calendarCursor, setCalendarCursor] = useState<{ year: number; month: number }>(() => {
     const [y, m] = selectedDate.split('-').map(Number);
@@ -402,6 +403,8 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     setInspectedRecordDate(selectedDate);
     setWeekSelectedDayISO(null);
     setConfirmClearDay(false);
+    setInlineDraftId(null);
+    setStatusNotice(null);
     const [y, m] = selectedDate.split('-').map(Number);
     if (y && m) {
       setCalendarCursor({ year: y, month: m - 1 });
@@ -1803,10 +1806,12 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] uppercase tracking-wider text-zinc-400">
-              {selectedDate} · {profile.currentWeightKg}kg
+              {selectedDate} ({getDayShortName(selectedDate)}) · {profile.currentWeightKg}kg
             </p>
             <h2 className="text-sm sm:text-base font-bold text-white truncate">
-              {activeWorkout.routineName}
+              {activeWorkout.exercises.length > 0
+                ? `${buildSessionTitle(activeWorkout.exercises, activeWorkout.routineName)} · ${activeWorkout.exercises.length} Workout${activeWorkout.exercises.length === 1 ? '' : 's'}`
+                : `Rest / Unlogged (${selectedDate})`}
             </h2>
           </div>
 
@@ -1932,6 +1937,88 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
             {statusNotice}
           </p>
         )}
+
+        {/* Compact per-day logged workouts summary (updates immediately when changing date) */}
+        <div className="bg-[#18181E] border border-white/[0.06] rounded-xl px-2.5 py-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10.5px] font-bold text-white">
+              Added on {selectedDate} ({activeWorkout.exercises.length})
+            </p>
+            {activeWorkout.exercises.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowTopDayWorkouts((prev) => !prev)}
+                className="h-5 px-2 text-[9.5px] font-semibold bg-[#09090B] border border-white/10 text-zinc-300 hover:text-white rounded-md flex items-center gap-1"
+              >
+                <span>{showTopDayWorkouts ? 'Hide' : 'Show'}</span>
+                {showTopDayWorkouts ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+            )}
+          </div>
+
+          {activeWorkout.exercises.length === 0 ? (
+            <p className="text-[10px] text-zinc-400">
+              No workouts logged on {selectedDate}. Pick a muscle below or switch dates to view another day.
+            </p>
+          ) : (
+            showTopDayWorkouts && (
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                {activeWorkout.exercises.map((ex) => {
+                  const exStats = calculateExerciseCalories(ex, profile.currentWeightKg);
+                  const theme = getMuscleTheme(ex.muscleGroup, ex.category);
+                  const isCardio = ex.category === 'cardio' || ex.category === 'hiit';
+                  const maxW = ex.sets.reduce((mx, s) => Math.max(mx, s.weightKg || 0), 0);
+                  return (
+                    <div
+                      key={ex.id}
+                      className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#09090B] border border-white/[0.06] border-l-2 ${theme.borderLeftClass}`}
+                    >
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <span className={`px-1.5 py-0.2 rounded text-[8.5px] font-bold border ${theme.pillClass} shrink-0`}>
+                          {theme.shortLabel}
+                        </span>
+                        <span className="text-[11px] font-semibold text-white truncate">
+                          {ex.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-zinc-300">
+                        <span>
+                          {ex.sets.length}s · {exStats.totalReps}r{isCardio ? '' : ` · ${maxW}kg`}
+                        </span>
+                        <strong className="text-red-400">
+                          {ex.aiBurnStatus === 'pending' ? '...' : `${exStats.caloriesBurned}k`}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openExerciseHistory({
+                              name: ex.name,
+                              muscleGroup: ex.muscleGroup,
+                              category: ex.category,
+                              exerciseId: ex.exerciseId,
+                            })
+                          }
+                          aria-label={`Previous records for ${ex.name}`}
+                          className="p-0.5 text-zinc-400 hover:text-white"
+                        >
+                          <History className="w-3 h-3 text-red-400" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExerciseForDate(selectedDate, ex.id)}
+                          aria-label={`Remove ${ex.name}`}
+                          className="p-0.5 text-zinc-500 hover:text-red-400"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+        </div>
       </section>
 
       {/* ================================================================= */}
