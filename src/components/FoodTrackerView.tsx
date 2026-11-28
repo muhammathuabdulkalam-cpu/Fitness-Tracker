@@ -746,56 +746,32 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         {/* 1. MEAL PHOTO UPLOAD & AUTO-CALORIE SCANNER */}
         {inputMode === 'photo' && (
           <div role="tabpanel" aria-labelledby="food-tab-photo" className="space-y-3">
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(e) => void handleImageUpload(e)}
-              style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
-            />
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(e) => void handleImageUpload(e)}
-              style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
-            />
-
             {!aiImagePreview ? (
-              <div className="border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 text-center space-y-3.5">
-                <div className="w-11 h-11 mx-auto rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center">
-                  <ImagePlus className="w-5 h-5 text-red-400" />
+              <div className="border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center shrink-0">
+                    <ImagePlus className="w-5 h-5 text-red-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Tap below to take a photo or pick from gallery — calories count automatically
+                    </p>
+                  </div>
                 </div>
+
                 <div>
-                  <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Automatically detects food items &amp; calculates calories + macros
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <motion.button
-                    whileTap={{ scale: 0.96 }}
-                    type="button"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="min-h-[46px] px-3 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                  >
-                    <Camera className="w-4 h-4 shrink-0" />
-                    Take Photo
-                  </motion.button>
-                  <motion.button
-                    whileTap={{ scale: 0.96 }}
-                    type="button"
-                    onClick={() => photoInputRef.current?.click()}
-                    className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#09090B] border border-white/15 hover:border-red-500/60 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                  >
-                    <ImagePlus className="w-4 h-4 text-red-400 shrink-0" />
-                    Choose Photo
-                  </motion.button>
+                  <label htmlFor="meal-photo-native" className="block text-[11px] font-medium text-zinc-400 mb-1.5">
+                    Select from Camera or Gallery
+                  </label>
+                  <input
+                    id="meal-photo-native"
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleImageUpload(e)}
+                    className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[42px] file:px-4 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
+                  />
                 </div>
               </div>
             ) : (
@@ -818,28 +794,33 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#09090B] border border-white/10 text-zinc-200 hover:border-red-500/50 rounded-xl"
-                    >
-                      Change
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAiImagePreview(null);
-                        setAiImageBase64(null);
-                        setAiImageMime(null);
-                        setDetectedPlateRows([]);
-                      }}
-                      aria-label="Remove meal photo"
-                      className="w-9 h-9 rounded-xl bg-[#09090B] text-zinc-400 hover:text-red-400 flex items-center justify-center"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiImagePreview(null);
+                      setAiImageBase64(null);
+                      setAiImageMime(null);
+                      setDetectedPlateRows([]);
+                    }}
+                    aria-label="Remove meal photo"
+                    className="w-9 h-9 rounded-xl bg-[#09090B] text-zinc-400 hover:text-red-400 flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label htmlFor="meal-photo-replace" className="block text-[11px] text-zinc-400 mb-1">
+                    Upload a different meal photo
+                  </label>
+                  <input
+                    id="meal-photo-replace"
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleImageUpload(e)}
+                    className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/10 rounded-xl p-1 cursor-pointer file:mr-2.5 file:min-h-[36px] file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-zinc-800 file:hover:bg-zinc-700 file:text-white file:text-xs file:font-semibold file:cursor-pointer"
+                  />
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">

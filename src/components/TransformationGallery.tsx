@@ -129,41 +129,34 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
         <form onSubmit={handleUploadSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Photo Picker */}
-            <div>
-              <input
-                ref={photoPickerRef}
-                type="file"
-                accept="image/*"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={handleFileChange}
-                style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
-              />
-              <button
-                type="button"
-                onClick={() => photoPickerRef.current?.click()}
-                className="w-full flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 cursor-pointer hover:border-red-500 transition-colors min-h-[176px] overflow-hidden"
-              >
+            <div className="space-y-2.5">
+              <div className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 min-h-[130px] overflow-hidden">
                 {previewUrl ? (
                   <img
                     src={previewUrl}
                     alt="Transformation upload preview"
-                    className="max-h-44 w-full object-contain rounded-xl"
+                    className="max-h-40 w-full object-contain rounded-xl"
                   />
                 ) : (
                   <>
-                    <div className="w-11 h-11 rounded-2xl bg-red-600/15 border border-red-500/30 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-2xl bg-red-600/15 border border-red-500/30 flex items-center justify-center">
                       <Camera className="w-5 h-5 text-red-500" />
                     </div>
-                    <span className="text-sm font-semibold text-white text-center">
-                      Tap to Take or Choose Photo
-                    </span>
-                    <span className="text-[11px] text-zinc-400 text-center">
+                    <span className="text-xs text-zinc-400 text-center">
                       Saved privately to your Firebase account
                     </span>
                   </>
                 )}
-              </button>
+              </div>
+              <input
+                ref={photoPickerRef}
+                id="transformation-photo-input"
+                type="file"
+                accept="image/*"
+                aria-label="Choose transformation photo"
+                onChange={handleFileChange}
+                className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[40px] file:px-3.5 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
+              />
             </div>
 
             {/* Date, Weight & Note Inputs */}

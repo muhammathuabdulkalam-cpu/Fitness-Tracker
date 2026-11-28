@@ -976,24 +976,8 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
             </div>
 
             <form onSubmit={handleAnalyzeCultReport} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-5 space-y-2">
-                <input
-                  ref={cultFileInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf,image/*"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  onChange={(e) => {
-                    handleReportFileSelect(e);
-                    e.target.value = '';
-                  }}
-                  style={{ position: 'fixed', left: '-9999px', top: 0, width: '1px', height: '1px', opacity: 0 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => cultFileInputRef.current?.click()}
-                  className="w-full flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 cursor-pointer hover:border-red-500 transition-colors min-h-[156px]"
-                >
+              <div className="lg:col-span-5 space-y-2.5">
+                <div className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 min-h-[120px]">
                   {reportPreviewUrl ? (
                     <img
                       src={reportPreviewUrl}
@@ -1015,15 +999,24 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                   ) : (
                     <>
                       <FileUp className="w-6 h-6 text-red-500" />
-                      <span className="text-sm font-semibold text-white text-center">
-                        {reportFileName ? reportFileName : 'Upload Cult Smart Scale PDF or Image'}
-                      </span>
                       <span className="text-xs text-zinc-400 text-center">
                         PDF report, PNG, or JPG screenshot from Cult app
                       </span>
                     </>
                   )}
-                </button>
+                </div>
+                <input
+                  ref={cultFileInputRef}
+                  id="cult-report-upload"
+                  type="file"
+                  accept="application/pdf,.pdf,image/*"
+                  aria-label="Upload Cult Smart Scale PDF or Image"
+                  onChange={(e) => {
+                    handleReportFileSelect(e);
+                    e.target.value = '';
+                  }}
+                  className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[40px] file:px-3.5 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
+                />
                 {reportFileName && (
                   <button
                     type="button"
