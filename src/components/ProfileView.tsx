@@ -84,8 +84,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name);
+    if (file.type && !isImage) {
       setPhotoError('Please choose a JPG, PNG, or WebP photo.');
       return;
     }
@@ -116,30 +120,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* Profile Avatar Header */}
         <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.06]">
           <div className="flex items-center gap-3.5 min-w-0">
-            <label
-              htmlFor="profile-avatar-upload"
-              className="relative w-16 h-16 rounded-2xl overflow-hidden bg-[#18181E] border-2 border-red-500/60 flex items-center justify-center cursor-pointer shrink-0 group"
-            >
-              {profile.photoUrl ? (
-                <img
-                  src={profile.photoUrl}
-                  alt={profile.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <User className="w-7 h-7 text-zinc-400" />
-              )}
-              <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                <Camera className="w-5 h-5 text-white" />
-              </span>
-            </label>
-            <input
-              id="profile-avatar-upload"
-              type="file"
-              accept="image/*"
-              onChange={handlePhotoChange}
-              className="sr-only"
-            />
+            <div className="relative w-16 h-16 shrink-0">
+              <label
+                htmlFor="profile-avatar-upload"
+                className="relative w-16 h-16 rounded-2xl overflow-hidden bg-[#18181E] border-2 border-red-500/60 flex items-center justify-center cursor-pointer group"
+              >
+                {profile.photoUrl ? (
+                  <img
+                    src={profile.photoUrl}
+                    alt={profile.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <User className="w-7 h-7 text-zinc-400" />
+                )}
+                <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <Camera className="w-5 h-5 text-white" />
+                </span>
+              </label>
+              <input
+                id="profile-avatar-upload"
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoChange}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-white truncate">{profile.name}</h2>
               {userEmail && <p className="text-xs text-zinc-400 truncate">{userEmail}</p>}

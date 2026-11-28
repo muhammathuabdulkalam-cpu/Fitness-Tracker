@@ -77,15 +77,28 @@ const SHORT_UNIT_LABELS: Record<FoodUnit, string> = {
 
 /**
  * Compresses mobile camera photos client-side (max 1024px, JPEG 0.82)
- * so AI meal vision uploads fast without hitting payload or timeout limits.
+ * with a FileReader fallback for HEIC / large mobile photos so uploads never fail silently.
  */
+async function readFileAsDataUrl(file: File): Promise<{ dataUrl: string; base64: string; mime: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      resolve({ dataUrl, base64, mime: file.type || 'image/jpeg' });
+    };
+    reader.onerror = () => reject(new Error('Could not read uploaded photo.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function compressMealPhotoForAI(file: File): Promise<{ dataUrl: string; base64: string; mime: string }> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not read uploaded image.'));
+      el.onerror = () => reject(new Error('Image decode failed'));
       el.src = objectUrl;
     });
 
@@ -99,13 +112,18 @@ async function compressMealPhotoForAI(file: File): Promise<{ dataUrl: string; ba
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Canvas image processing unavailable.');
+      return await readFileAsDataUrl(file);
     }
     ctx.drawImage(img, 0, 0, width, height);
 
     const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
     const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    if (!base64) {
+      return await readFileAsDataUrl(file);
+    }
     return { dataUrl, base64, mime: 'image/jpeg' };
+  } catch {
+    return await readFileAsDataUrl(file);
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -472,6 +490,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setAiError(null);
     setInputMode('photo');
@@ -646,9 +665,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           )}
         </div>
 
-        {/* Meal Slot Tabs */}
+        {/* Meal Slot Tabs (all 5 fit cleanly on 375px mobile) */}
         <div
-          className="flex items-center gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl overflow-x-auto no-scrollbar"
+          className="grid grid-cols-5 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
           aria-label="Select meal slot"
         >
@@ -659,7 +678,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
               role="tab"
               aria-selected={selectedMeal === m.id}
               onClick={() => setSelectedMeal(m.id)}
-              className={`flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+              className={`min-h-[38px] px-1 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors whitespace-nowrap truncate border-b-2 ${
                 selectedMeal === m.id
                   ? 'bg-red-600/20 text-white border-red-500'
                   : 'text-zinc-400 hover:text-white border-transparent'
@@ -672,7 +691,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
         {/* Input Method Tabs: Photo Scan | Search & AI | Manual Entry */}
         <div
-          className="grid grid-cols-3 gap-1.5 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
+          className="grid grid-cols-3 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
           aria-label="Food logging method"
         >
@@ -682,7 +701,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             role="tab"
             aria-selected={inputMode === 'photo'}
             onClick={() => setInputMode('photo')}
-            className={`min-h-[42px] px-2.5 py-2 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap border-b-2 ${
+            className={`min-h-[42px] px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap border-b-2 ${
               inputMode === 'photo'
                 ? 'bg-red-600/20 text-white border-red-500'
                 : 'text-zinc-400 hover:text-white border-transparent'
@@ -697,7 +716,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             role="tab"
             aria-selected={inputMode === 'search'}
             onClick={() => setInputMode('search')}
-            className={`min-h-[42px] px-2.5 py-2 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap border-b-2 ${
+            className={`min-h-[42px] px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap border-b-2 ${
               inputMode === 'search'
                 ? 'bg-red-600/20 text-white border-red-500'
                 : 'text-zinc-400 hover:text-white border-transparent'
@@ -712,72 +731,81 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             role="tab"
             aria-selected={inputMode === 'manual'}
             onClick={() => setInputMode('manual')}
-            className={`min-h-[42px] px-2.5 py-2 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap border-b-2 ${
+            className={`min-h-[42px] px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap border-b-2 ${
               inputMode === 'manual'
                 ? 'bg-red-600/20 text-white border-red-500'
                 : 'text-zinc-400 hover:text-white border-transparent'
             }`}
           >
             <PenLine className="w-3.5 h-3.5 shrink-0" />
-            Manual Entry
+            Manual
           </button>
         </div>
 
         {/* 1. MEAL PHOTO UPLOAD & AUTO-CALORIE SCANNER */}
         {inputMode === 'photo' && (
           <div role="tabpanel" aria-labelledby="food-tab-photo" className="space-y-3">
-            <input
-              id="meal-photo-upload"
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(e) => void handleImageUpload(e)}
-              className="sr-only"
-            />
-
             {!aiImagePreview ? (
-              <label
-                htmlFor="meal-photo-upload"
-                className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-zinc-700 hover:border-red-500 bg-[#18181E] rounded-2xl p-6 cursor-pointer transition-colors min-h-[148px] text-center"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center">
-                  <ImagePlus className="w-5 h-5 text-red-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Automatically detects food items &amp; calculates calories + macros immediately
-                  </p>
-                </div>
-              </label>
+              <div className="relative">
+                <label
+                  htmlFor="meal-photo-upload"
+                  className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-zinc-700 hover:border-red-500 bg-[#18181E] rounded-2xl p-6 cursor-pointer transition-colors min-h-[148px] text-center"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center">
+                    <ImagePlus className="w-5 h-5 text-red-400" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Automatically detects food items &amp; calculates calories + macros
+                    </p>
+                  </div>
+                </label>
+                <input
+                  id="meal-photo-upload"
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleImageUpload(e)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+              </div>
             ) : (
               <div className="p-3 rounded-2xl bg-[#18181E] border border-red-500/30 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <img
                       src={aiImagePreview}
                       alt="Uploaded meal preview"
-                      className="w-16 h-16 rounded-xl object-cover shrink-0 border border-white/10"
+                      className="w-14 h-14 rounded-xl object-cover shrink-0 border border-white/10"
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">Meal photo uploaded</p>
-                      <p role="status" aria-live="polite" className="text-[11px] text-zinc-400 mt-0.5">
+                      <p className="text-xs font-bold text-white">Meal photo</p>
+                      <p role="status" aria-live="polite" className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
                         {aiLoading
-                          ? 'Scanning plate & calculating calories...'
+                          ? 'Scanning plate & counting calories...'
                           : detectedPlateRows.length > 0
-                          ? `Detected ${detectedPlateRows.length} item${detectedPlateRows.length === 1 ? '' : 's'} · ${detectedPlateTotals.calories} kcal total`
+                          ? `${detectedPlateRows.length} item${detectedPlateRows.length === 1 ? '' : 's'} · ${detectedPlateTotals.calories} kcal`
                           : 'Tap Re-Scan if needed'}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#09090B] border border-white/10 text-zinc-200 hover:border-red-500/50 rounded-xl"
-                    >
-                      Change
-                    </button>
+                    <div className="relative">
+                      <label
+                        htmlFor="meal-photo-change"
+                        className="inline-flex items-center justify-center min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#09090B] border border-white/10 text-zinc-200 hover:border-red-500/50 rounded-xl cursor-pointer"
+                      >
+                        Change
+                      </label>
+                      <input
+                        id="meal-photo-change"
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleImageUpload(e)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -794,20 +822,20 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     aria-label="Optional dish hint"
-                    placeholder="Optional hint (e.g. 2 idli + sambar, homemade)..."
+                    placeholder="Optional hint (e.g. 2 idli + sambar)..."
                     value={photoHint}
                     onChange={(e) => setPhotoHint(e.target.value)}
-                    className="flex-1 min-h-[42px] px-3 py-2 text-base sm:text-xs bg-[#09090B] text-white placeholder:text-zinc-500 border border-white/10 rounded-xl"
+                    className="w-full flex-1 min-h-[44px] px-3 py-2 text-base sm:text-xs bg-[#09090B] text-white placeholder:text-zinc-500 border border-white/10 rounded-xl"
                   />
                   <button
                     type="button"
                     disabled={aiLoading || !aiImageBase64}
                     onClick={() => void runAISearch(photoHint, aiImageBase64, aiImageMime)}
-                    className="min-h-[42px] px-3.5 py-2 text-xs font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl flex items-center gap-1.5 shrink-0"
+                    className="w-full sm:w-auto min-h-[44px] px-4 py-2 text-xs font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl flex items-center justify-center gap-1.5 shrink-0"
                   >
                     {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                     {aiLoading ? 'Scanning...' : 'Re-Scan'}
@@ -1085,25 +1113,27 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         {/* AUTO-COUNTED DETECTED PLATE ITEMS BREAKDOWN */}
         {detectedPlateRows.length > 0 && (
           <div className="space-y-3 pt-1">
-            <div className="p-3.5 rounded-2xl bg-red-600/15 border border-red-500/40 flex flex-wrap items-center justify-between gap-3">
+            <div className="p-3.5 rounded-2xl bg-red-600/15 border border-red-500/40 space-y-3">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-red-300 font-semibold">
                   Auto-Counted Meal Total ({detectedPlateRows.length} item{detectedPlateRows.length === 1 ? '' : 's'})
                 </p>
-                <p className="text-xl font-extrabold font-mono tabular-nums text-white mt-0.5">
-                  {detectedPlateTotals.calories.toLocaleString()} kcal{' '}
-                  <span className="text-xs font-normal text-zinc-300">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
+                  <span className="text-xl font-extrabold font-mono tabular-nums text-white">
+                    {detectedPlateTotals.calories.toLocaleString()} kcal
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-zinc-300">
                     · P {detectedPlateTotals.protein}g · C {detectedPlateTotals.carbs}g · F {detectedPlateTotals.fat}g
                   </span>
-                </p>
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleLogAllDetectedPlate}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                  className="flex-1 sm:flex-none min-h-[42px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   Add All ({detectedPlateTotals.calories} kcal) to {MEALS.find((m) => m.id === selectedMeal)?.label}
                 </button>
                 <button
@@ -1113,7 +1143,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     setAiSources([]);
                   }}
                   aria-label="Clear detected foods"
-                  className="min-h-[42px] px-2.5 text-xs text-zinc-400 hover:text-white"
+                  className="min-h-[42px] px-3 text-xs font-medium text-zinc-300 hover:text-white bg-[#18181E] border border-white/10 rounded-xl shrink-0"
                 >
                   Clear
                 </button>
@@ -1132,20 +1162,25 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 return (
                   <div
                     key={row.item.id}
-                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    className="px-3.5 py-3 space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openFoodPortionSheet(row.item)}
-                      className="text-left min-w-0 flex-1"
-                    >
-                      <p className="text-sm font-semibold text-white truncate">{row.item.name}</p>
-                      <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
-                        {rowCalc.gramsEquivalent}g · P {rowCalc.protein}g · C {rowCalc.carbs}g · F {rowCalc.fat}g
-                      </p>
-                    </button>
+                    <div className="flex items-start justify-between gap-2 min-w-0 sm:flex-1">
+                      <button
+                        type="button"
+                        onClick={() => openFoodPortionSheet(row.item)}
+                        className="text-left min-w-0 flex-1"
+                      >
+                        <p className="text-sm font-semibold text-white truncate">{row.item.name}</p>
+                        <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                          {rowCalc.gramsEquivalent}g · P {rowCalc.protein}g · C {rowCalc.carbs}g · F {rowCalc.fat}g
+                        </p>
+                      </button>
+                      <span className="sm:hidden text-sm font-bold font-mono tabular-nums text-red-400 whitespace-nowrap shrink-0">
+                        {rowCalc.calories} kcal
+                      </span>
+                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <input
                         type="number"
                         step="any"
@@ -1169,7 +1204,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                             prev.map((r, i) => (i === idx ? { ...r, unit: nextUnit } : r))
                           );
                         }}
-                        className="min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
+                        className="flex-1 sm:flex-none min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
                       >
                         {rowUnits.map((u) => (
                           <option key={u} value={u}>
@@ -1177,7 +1212,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                           </option>
                         ))}
                       </select>
-                      <span className="w-16 text-right text-sm font-bold font-mono tabular-nums text-red-400">
+                      <span className="hidden sm:inline-block w-16 text-right text-sm font-bold font-mono tabular-nums text-red-400">
                         {rowCalc.calories} kcal
                       </span>
                       <button
@@ -1187,7 +1222,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                           showToast(`Added ${row.item.name} (${calc.calories} kcal)`);
                           setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
                         }}
-                        className="min-h-[38px] px-2.5 py-1 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-500"
+                        className="min-h-[38px] px-3 py-1 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-500 whitespace-nowrap"
                       >
                         + Add
                       </button>

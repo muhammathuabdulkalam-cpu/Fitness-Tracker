@@ -475,6 +475,146 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
 
       {subTab === 'weight' && (
         <div role="tabpanel" aria-labelledby="tab-weight-manager" className="space-y-4 sm:space-y-5">
+          {/* Quick Daily Weigh-In Card at the Top */}
+          <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-white">Add Today&apos;s Weight ({selectedDate})</h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Fasted morning weigh-ins give the cleanest trend line
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-zinc-400">
+                Current: <strong className="text-white">{currentKg.toFixed(1)} kg</strong>
+              </span>
+            </div>
+
+            <form onSubmit={handleLogWeight} className="space-y-3" noValidate>
+              <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="daily-weight-kg" className="block text-xs font-medium text-zinc-300 mb-1">
+                    Weight (kg) <span aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="daily-weight-kg"
+                    type="number"
+                    step="0.1"
+                    min="20"
+                    max="350"
+                    required
+                    aria-invalid={weightError ? 'true' : 'false'}
+                    value={weightInput}
+                    onChange={(e) => {
+                      setWeightInput(e.target.value);
+                      setWeightError(null);
+                      setWeightFeedback(null);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 text-base font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="daily-weight-notes" className="block text-xs font-medium text-zinc-400 mb-1">
+                    Note (optional)
+                  </label>
+                  <input
+                    id="daily-weight-notes"
+                    type="text"
+                    placeholder="Morning fasted weigh-in"
+                    value={notesInput}
+                    onChange={(e) => setNotesInput(e.target.value)}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 text-base sm:text-sm bg-[#18181E] text-white placeholder:text-zinc-500 border border-white/10 rounded-2xl"
+                  />
+                </div>
+
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="submit"
+                  className="w-full sm:w-auto min-h-[48px] py-3 px-5 text-sm font-bold bg-red-600 text-white rounded-2xl hover:bg-red-500 transition-colors flex items-center justify-center gap-2 shrink-0"
+                >
+                  <Scale className="w-4 h-4" />
+                  Save Weight
+                </motion.button>
+              </div>
+
+              <details className="group rounded-2xl bg-[#18181E]/70 border border-white/[0.06] px-3.5 py-2.5">
+                <summary className="text-xs font-medium text-zinc-400 hover:text-white cursor-pointer select-none">
+                  Optional body composition metrics (Body Fat %, Muscle, Visceral, Water)
+                </summary>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3">
+                  <div>
+                    <label htmlFor="daily-bf" className="block text-xs font-medium text-zinc-400 mb-1">
+                      Body Fat %
+                    </label>
+                    <input
+                      id="daily-bf"
+                      type="number"
+                      step="0.1"
+                      placeholder="25.6"
+                      value={bodyFatInput}
+                      onChange={(e) => setBodyFatInput(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="daily-muscle" className="block text-xs font-medium text-zinc-400 mb-1">
+                      Muscle kg
+                    </label>
+                    <input
+                      id="daily-muscle"
+                      type="number"
+                      step="0.1"
+                      placeholder="61.1"
+                      value={muscleInput}
+                      onChange={(e) => setMuscleInput(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="daily-visceral" className="block text-xs font-medium text-zinc-400 mb-1">
+                      Visceral Fat
+                    </label>
+                    <input
+                      id="daily-visceral"
+                      type="number"
+                      step="0.1"
+                      placeholder="11"
+                      value={visceralInput}
+                      onChange={(e) => setVisceralInput(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="daily-water" className="block text-xs font-medium text-zinc-400 mb-1">
+                      Body Water %
+                    </label>
+                    <input
+                      id="daily-water"
+                      type="number"
+                      step="0.1"
+                      placeholder="50.1"
+                      value={waterInput}
+                      onChange={(e) => setWaterInput(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                    />
+                  </div>
+                </div>
+              </details>
+
+              {weightError && (
+                <p className="text-xs text-red-400" role="alert">
+                  {weightError}
+                </p>
+              )}
+
+              {weightFeedback && (
+                <p role="status" aria-live="polite" className="text-xs text-emerald-200 bg-emerald-950/40 border border-emerald-500/30 rounded-2xl px-3.5 py-2">
+                  {weightFeedback}
+                </p>
+              )}
+            </form>
+          </section>
+
           {/* Dedicated Weight Management Command Summary */}
           <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
@@ -615,238 +755,109 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
             </form>
           </section>
 
-          {/* Weight Trend Chart & Daily Weigh-In Logger */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-            <section className="lg:col-span-7 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-white/[0.06]">
-                <div>
-                  <h2 className="text-lg font-bold text-white">Daily Weight Trend</h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Goal {profile.goalWeightKg} kg ·{' '}
-                    {remainingToGoal > 0
-                      ? `${remainingToGoal.toFixed(1)} kg to lose`
-                      : remainingToGoal < 0
-                      ? `${Math.abs(remainingToGoal).toFixed(1)} kg to gain`
-                      : 'At goal'}
-                  </p>
-                </div>
-                <span className="text-xs font-mono tabular-nums text-red-400">
-                  {weightEntries.length} weigh-ins logged
-                </span>
-              </div>
-
-              {chartData.length === 0 ? (
-                <div className="h-52 flex flex-col items-center justify-center text-center bg-[#18181E]/70 border border-dashed border-white/10 rounded-2xl p-4 space-y-1.5">
-                  <p className="text-sm font-semibold text-white">No weight records yet</p>
-                  <p className="text-xs text-zinc-400 max-w-xs">
-                    Log your morning weigh-in on the right to start tracking your trend line.
-                  </p>
-                </div>
-              ) : (
-                <div className="h-56 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData} margin={{ top: 8, right: 14, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#27272A" vertical={false} />
-                      <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
-                      <YAxis
-                        domain={['dataMin - 1.5', 'dataMax + 1.5']}
-                        tick={{ fontSize: 11, fill: '#A1A1AA' }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#18181E',
-                          borderRadius: 14,
-                          border: '1px solid rgba(255,255,255,0.1)',
-                          color: '#F4F4F5',
-                          fontSize: 12,
-                        }}
-                      />
-                      <ReferenceLine
-                        y={profile.goalWeightKg}
-                        stroke="#10B981"
-                        strokeDasharray="4 4"
-                        label={{ value: `Goal ${profile.goalWeightKg}kg`, position: 'insideTopRight', fontSize: 11, fill: '#34D399' }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="weight"
-                        name="Weight (kg)"
-                        stroke="#EF4444"
-                        strokeWidth={2.5}
-                        dot={{ r: 4, fill: '#EF4444', stroke: '#09090B', strokeWidth: 1.5 }}
-                        activeDot={{ r: 6, fill: '#F87171' }}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-              {/* Compact BMI Range Gauge */}
-              <div className="pt-3 border-t border-white/[0.06] space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-400 font-medium">BMI ({mergedMetrics.heightCm} cm)</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold font-mono tabular-nums text-white" data-testid="body-bmi-value">
-                      {mergedMetrics.bmi.toFixed(1)}
-                    </span>
-                    <span
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded-lg border ${
-                        mergedMetrics.bmiCategory === 'Standard'
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                          : mergedMetrics.bmiCategory === 'Low'
-                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
-                          : 'bg-red-600/20 text-red-300 border-red-500/40'
-                      }`}
-                    >
-                      {mergedMetrics.bmiCategory}
-                    </span>
-                  </div>
-                </div>
-                <div className="relative h-2.5 rounded-full overflow-hidden flex bg-zinc-900">
-                  <div className="h-full bg-sky-500/80" style={{ width: '18.75%' }} />
-                  <div className="h-full bg-emerald-500/85" style={{ width: '27.08%' }} />
-                  <div className="h-full bg-amber-500/85" style={{ width: '20.83%' }} />
-                  <div className="h-full bg-red-600/90 flex-1" />
-                  <motion.div
-                    initial={false}
-                    animate={{ left: `${bmiGaugePct}%` }}
-                    transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-                    className="absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)] rounded-full"
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* Daily Weigh-In Entry Form */}
-            <section className="lg:col-span-5 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-4">
+          {/* Weight Trend Chart */}
+          <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-white/[0.06]">
               <div>
-                <h3 className="text-base font-bold text-white">Log Weight ({selectedDate})</h3>
+                <h2 className="text-lg font-bold text-white">Daily Weight Trend</h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Fasted morning weigh-ins give the cleanest trend line
+                  Goal {profile.goalWeightKg} kg ·{' '}
+                  {remainingToGoal > 0
+                    ? `${remainingToGoal.toFixed(1)} kg to lose`
+                    : remainingToGoal < 0
+                    ? `${Math.abs(remainingToGoal).toFixed(1)} kg to gain`
+                    : 'At goal'}
                 </p>
               </div>
+              <span className="text-xs font-mono tabular-nums text-red-400">
+                {weightEntries.length} weigh-ins logged
+              </span>
+            </div>
 
-              <form onSubmit={handleLogWeight} className="space-y-3" noValidate>
-                <div>
-                  <label htmlFor="daily-weight-kg" className="block text-xs font-medium text-zinc-300 mb-1">
-                    Weight (kg) <span aria-hidden="true">*</span>
-                  </label>
-                  <input
-                    id="daily-weight-kg"
-                    type="number"
-                    step="0.1"
-                    min="20"
-                    max="350"
-                    required
-                    aria-invalid={weightError ? 'true' : 'false'}
-                    value={weightInput}
-                    onChange={(e) => {
-                      setWeightInput(e.target.value);
-                      setWeightError(null);
-                      setWeightFeedback(null);
-                    }}
-                    className="w-full min-h-[48px] px-3.5 py-2.5 text-base font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl focus:outline-none focus:ring-2 focus:ring-red-600"
-                  />
-                  {weightError && (
-                    <p className="text-xs text-red-400 mt-1" role="alert">
-                      {weightError}
-                    </p>
-                  )}
+            {chartData.length === 0 ? (
+              <div className="h-52 flex flex-col items-center justify-center text-center bg-[#18181E]/70 border border-dashed border-white/10 rounded-2xl p-4 space-y-1.5">
+                <p className="text-sm font-semibold text-white">No weight records yet</p>
+                <p className="text-xs text-zinc-400 max-w-xs">
+                  Add your morning weight at the top to start tracking your trend line.
+                </p>
+              </div>
+            ) : (
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData} margin={{ top: 8, right: 14, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#27272A" vertical={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      domain={['dataMin - 1.5', 'dataMax + 1.5']}
+                      tick={{ fontSize: 11, fill: '#A1A1AA' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#18181E',
+                        borderRadius: 14,
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        color: '#F4F4F5',
+                        fontSize: 12,
+                      }}
+                    />
+                    <ReferenceLine
+                      y={profile.goalWeightKg}
+                      stroke="#10B981"
+                      strokeDasharray="4 4"
+                      label={{ value: `Goal ${profile.goalWeightKg}kg`, position: 'insideTopRight', fontSize: 11, fill: '#34D399' }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="weight"
+                      name="Weight (kg)"
+                      stroke="#EF4444"
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: '#EF4444', stroke: '#09090B', strokeWidth: 1.5 }}
+                      activeDot={{ r: 6, fill: '#F87171' }}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            {/* Compact BMI Range Gauge */}
+            <div className="pt-3 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400 font-medium">BMI ({mergedMetrics.heightCm} cm)</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold font-mono tabular-nums text-white" data-testid="body-bmi-value">
+                    {mergedMetrics.bmi.toFixed(1)}
+                  </span>
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-lg border ${
+                      mergedMetrics.bmiCategory === 'Standard'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        : mergedMetrics.bmiCategory === 'Low'
+                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                        : 'bg-red-600/20 text-red-300 border-red-500/40'
+                    }`}
+                  >
+                    {mergedMetrics.bmiCategory}
+                  </span>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label htmlFor="daily-bf" className="block text-xs font-medium text-zinc-400 mb-1">
-                      Body Fat %
-                    </label>
-                    <input
-                      id="daily-bf"
-                      type="number"
-                      step="0.1"
-                      placeholder="25.6"
-                      value={bodyFatInput}
-                      onChange={(e) => setBodyFatInput(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="daily-muscle" className="block text-xs font-medium text-zinc-400 mb-1">
-                      Muscle kg
-                    </label>
-                    <input
-                      id="daily-muscle"
-                      type="number"
-                      step="0.1"
-                      placeholder="61.1"
-                      value={muscleInput}
-                      onChange={(e) => setMuscleInput(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="daily-visceral" className="block text-xs font-medium text-zinc-400 mb-1">
-                      Visceral Fat
-                    </label>
-                    <input
-                      id="daily-visceral"
-                      type="number"
-                      step="0.1"
-                      placeholder="11"
-                      value={visceralInput}
-                      onChange={(e) => setVisceralInput(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="daily-water" className="block text-xs font-medium text-zinc-400 mb-1">
-                      Body Water %
-                    </label>
-                    <input
-                      id="daily-water"
-                      type="number"
-                      step="0.1"
-                      placeholder="50.1"
-                      value={waterInput}
-                      onChange={(e) => setWaterInput(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-2xl"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="daily-weight-notes" className="block text-xs font-medium text-zinc-400 mb-1">
-                    Notes
-                  </label>
-                  <input
-                    id="daily-weight-notes"
-                    type="text"
-                    placeholder="Morning fasted weigh-in"
-                    value={notesInput}
-                    onChange={(e) => setNotesInput(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-base sm:text-sm bg-[#18181E] text-white placeholder:text-zinc-500 border border-white/10 rounded-2xl"
-                  />
-                </div>
-
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  type="submit"
-                  className="w-full min-h-[48px] py-3 px-4 text-sm font-semibold bg-zinc-100 text-zinc-950 rounded-2xl hover:bg-white transition-colors flex items-center justify-center gap-2"
-                >
-                  <Scale className="w-4 h-4" />
-                  Save Daily Weight
-                </motion.button>
-
-                {weightFeedback && (
-                  <p role="status" aria-live="polite" className="text-xs text-emerald-200 bg-emerald-950/40 border border-emerald-500/30 rounded-2xl px-3.5 py-2">
-                    {weightFeedback}
-                  </p>
-                )}
-              </form>
-            </section>
-          </div>
+              </div>
+              <div className="relative h-2.5 rounded-full overflow-hidden flex bg-zinc-900">
+                <div className="h-full bg-sky-500/80" style={{ width: '18.75%' }} />
+                <div className="h-full bg-emerald-500/85" style={{ width: '27.08%' }} />
+                <div className="h-full bg-amber-500/85" style={{ width: '20.83%' }} />
+                <div className="h-full bg-red-600/90 flex-1" />
+                <motion.div
+                  initial={false}
+                  animate={{ left: `${bmiGaugePct}%` }}
+                  transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                  className="absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)] rounded-full"
+                />
+              </div>
+            </div>
+          </section>
 
           {/* Weight History List */}
           <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6">
@@ -965,47 +976,52 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
 
             <form onSubmit={handleAnalyzeCultReport} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2">
-                <label
-                  htmlFor="cult-report-upload"
-                  className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 cursor-pointer hover:border-red-500 transition-colors min-h-[156px]"
-                >
-                  {reportPreviewUrl ? (
-                    <img
-                      src={reportPreviewUrl}
-                      alt="Cult Smart Scale report preview"
-                      className="max-h-36 object-contain rounded-xl"
-                    />
-                  ) : reportFileName && reportFileMime === 'application/pdf' ? (
-                    <>
-                      <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center">
-                        <FileText className="w-6 h-6 text-red-400" />
-                      </div>
-                      <span className="text-sm font-semibold text-white text-center break-all px-2">
-                        {reportFileName}
-                      </span>
-                      <span className="text-xs text-emerald-400 font-medium">
-                        PDF Ready · Tap Analyze Below
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <FileUp className="w-6 h-6 text-red-500" />
-                      <span className="text-sm font-semibold text-white text-center">
-                        {reportFileName ? reportFileName : 'Upload Cult Smart Scale PDF or Image'}
-                      </span>
-                      <span className="text-xs text-zinc-400 text-center">
-                        PDF report, PNG, or JPG screenshot from Cult app
-                      </span>
-                    </>
-                  )}
-                </label>
-                <input
-                  id="cult-report-upload"
-                  type="file"
-                  accept="application/pdf,.pdf,image/*"
-                  onChange={handleReportFileSelect}
-                  className="sr-only"
-                />
+                <div className="relative">
+                  <label
+                    htmlFor="cult-report-upload"
+                    className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-5 cursor-pointer hover:border-red-500 transition-colors min-h-[156px]"
+                  >
+                    {reportPreviewUrl ? (
+                      <img
+                        src={reportPreviewUrl}
+                        alt="Cult Smart Scale report preview"
+                        className="max-h-36 object-contain rounded-xl"
+                      />
+                    ) : reportFileName && reportFileMime === 'application/pdf' ? (
+                      <>
+                        <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center">
+                          <FileText className="w-6 h-6 text-red-400" />
+                        </div>
+                        <span className="text-sm font-semibold text-white text-center break-all px-2">
+                          {reportFileName}
+                        </span>
+                        <span className="text-xs text-emerald-400 font-medium">
+                          PDF Ready · Tap Analyze Below
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <FileUp className="w-6 h-6 text-red-500" />
+                        <span className="text-sm font-semibold text-white text-center">
+                          {reportFileName ? reportFileName : 'Upload Cult Smart Scale PDF or Image'}
+                        </span>
+                        <span className="text-xs text-zinc-400 text-center">
+                          PDF report, PNG, or JPG screenshot from Cult app
+                        </span>
+                      </>
+                    )}
+                  </label>
+                  <input
+                    id="cult-report-upload"
+                    type="file"
+                    accept="application/pdf,.pdf,image/*"
+                    onChange={(e) => {
+                      handleReportFileSelect(e);
+                      e.target.value = '';
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                </div>
                 {reportFileName && (
                   <button
                     type="button"

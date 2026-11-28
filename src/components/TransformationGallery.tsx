@@ -62,8 +62,12 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name);
+    if (file.type && !isImage) {
       setErrorMsg('Please select a valid JPG, PNG, or WebP image.');
       return;
     }
@@ -124,7 +128,7 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
         <form onSubmit={handleUploadSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Photo Picker */}
-            <div>
+            <div className="relative">
               <label
                 htmlFor="transformation-photo-input"
                 className="flex flex-col items-center justify-center gap-2 border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 cursor-pointer hover:border-red-500 transition-colors min-h-[176px] overflow-hidden"
@@ -154,7 +158,7 @@ export const TransformationGallery: React.FC<TransformationGalleryProps> = ({
                 type="file"
                 accept="image/*"
                 onChange={handleFileChange}
-                className="sr-only"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               />
             </div>
 
