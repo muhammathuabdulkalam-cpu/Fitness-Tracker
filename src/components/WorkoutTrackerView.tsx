@@ -392,7 +392,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const [weekSelectedDayISO, setWeekSelectedDayISO] = useState<string | null>(null);
   const [inspectedRecordDate, setInspectedRecordDate] = useState<string>(selectedDate);
   const [expandedExerciseIds, setExpandedExerciseIds] = useState<Record<string, boolean>>({});
-  const [collapsedTableGroups, setCollapsedTableGroups] = useState<Record<string, boolean>>({});
   const [confirmClearDay, setConfirmClearDay] = useState(false);
   const [calendarCursor, setCalendarCursor] = useState<{ year: number; month: number }>(() => {
     const [y, m] = selectedDate.split('-').map(Number);
@@ -1386,289 +1385,279 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       );
     }
 
-    const groupBy = opts.groupBy ?? 'none';
-    const prefix = opts.groupPrefix ?? 'tbl';
     const maxSetCols = Math.max(3, ...rows.map((r) => r.sets.length));
-    const totalCols = 7 + maxSetCols;
 
-    const groups: Array<{
-      id: string;
-      date?: string;
-      dayShort?: string;
-      muscleKey?: CanonicalMuscleKey;
-      muscles: CanonicalMuscleKey[];
-      items: FlatWorkoutRecord[];
-      totalReps: number;
-      totalBurn: number;
-    }> = [];
-
-    if (groupBy === 'day') {
-      const map = new Map<string, FlatWorkoutRecord[]>();
-      for (const r of rows) {
-        const list = map.get(r.date);
-        if (list) list.push(r);
-        else map.set(r.date, [r]);
-      }
-      for (const [date, items] of map.entries()) {
-        const muscles = MUSCLE_ORDER.filter((m) =>
-          items.some((x) => resolveMuscleKey(x.muscleGroup, x.category) === m)
-        );
-        groups.push({
-          id: `${prefix}-day-${date}`,
-          date,
-          dayShort: items[0]?.dayShort,
-          muscles,
-          items,
-          totalReps: items.reduce((s, x) => s + x.totalReps, 0),
-          totalBurn: items.reduce((s, x) => s + x.caloriesBurned, 0),
-        });
-      }
-    } else if (groupBy === 'muscle') {
-      const map = new Map<CanonicalMuscleKey, FlatWorkoutRecord[]>();
-      for (const r of rows) {
-        const mk = resolveMuscleKey(r.muscleGroup, r.category);
-        const list = map.get(mk);
-        if (list) list.push(r);
-        else map.set(mk, [r]);
-      }
-      for (const [mk, items] of map.entries()) {
-        groups.push({
-          id: `${prefix}-muscle-${mk}`,
-          muscleKey: mk,
-          muscles: [mk],
-          items,
-          totalReps: items.reduce((s, x) => s + x.totalReps, 0),
-          totalBurn: items.reduce((s, x) => s + x.caloriesBurned, 0),
-        });
-      }
-    } else {
-      groups.push({
-        id: `${prefix}-flat`,
-        muscles: [],
-        items: rows,
-        totalReps: 0,
-        totalBurn: 0,
-      });
+    // Hierarchical merged-cell table structure:
+    // Day (rowSpan) -> Muscle inside Day (rowSpan) -> Workout rows -> Sets (colSpan=2: kg | reps)
+    const dayMap = new Map<string, FlatWorkoutRecord[]>();
+    for (const r of rows) {
+      const list = dayMap.get(r.date);
+      if (list) list.push(r);
+      else dayMap.set(r.date, [r]);
     }
 
-    const renderDataRow = (row: FlatWorkoutRecord, rowIdx: number, isSubRow: boolean) => {
-      const mk = resolveMuscleKey(row.muscleGroup, row.category);
-      const theme = getMuscleTheme(row.muscleGroup, row.category);
-      const isCardio = row.category === 'cardio' || row.category === 'hiit';
-      const rowBg = rowIdx % 2 === 0 ? 'bg-[#18181E]' : 'bg-[#131317]';
-      return (
-        <tr key={`${row.date}-${row.id}`} className={`${rowBg} hover:bg-white/[0.04]`}>
-          <th
-            scope="row"
-            className={`sticky left-0 z-10 ${rowBg} px-2.5 py-2 font-mono font-semibold text-zinc-200 whitespace-nowrap border-b border-white/[0.05] ${
-              isSubRow ? 'border-l-2 border-l-red-500/70 pl-3 text-zinc-300' : ''
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setInspectedRecordDate(row.date);
-                setRecordsTab('day');
-              }}
-              className="hover:text-red-400 underline-offset-2 hover:underline"
-            >
-              {isSubRow ? `↳ ${row.date.slice(5)}` : row.date}
-            </button>
-          </th>
-          <td className="px-2 py-2 font-medium text-zinc-300 whitespace-nowrap border-b border-white/[0.05]">
-            {row.dayShort}
-          </td>
-          <td className="px-2 py-2 whitespace-nowrap border-b border-white/[0.05]">
-            <button
-              type="button"
-              onClick={() =>
-                opts.onMuscleBadgeClick
-                  ? opts.onMuscleBadgeClick(mk)
-                  : setRecordsMuscleFilter((prev) => (prev === mk ? 'all' : mk))
-              }
-              className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${theme.pillClass} hover:opacity-90`}
-              title={`Filter ${theme.label} records`}
-            >
-              {theme.shortLabel}
-            </button>
-          </td>
-          <td className="px-2.5 py-2 font-semibold text-white whitespace-nowrap border-b border-white/[0.05]">
-            <button
-              type="button"
-              onClick={() =>
-                openExerciseHistory({
-                  name: row.name,
-                  muscleGroup: row.muscleGroup,
-                  category: row.category,
-                  exerciseId: row.exerciseId,
-                })
-              }
-              className="hover:text-red-300 text-left"
-            >
-              {row.name}
-            </button>
-          </td>
-          {Array.from({ length: maxSetCols }, (_, sIdx) => {
-            const s = row.sets[sIdx];
-            return (
-              <td
-                key={sIdx}
-                className="px-2 py-2 font-mono text-zinc-200 whitespace-nowrap text-center border-b border-white/[0.05]"
-              >
-                {s ? (isCardio ? `${s.durationMin ?? 20}m` : `${s.weightKg}kg×${s.reps}`) : '—'}
-              </td>
-            );
-          })}
-          <td className="px-2 py-2 font-mono font-bold text-zinc-100 whitespace-nowrap text-right border-b border-white/[0.05]">
-            {row.totalReps}
-          </td>
-          <td className="px-2 py-2 font-mono font-bold text-red-400 whitespace-nowrap text-right border-b border-white/[0.05]">
-            {row.aiBurnStatus === 'pending' ? '...' : `${row.caloriesBurned}k`}
-          </td>
-          <td className="px-2 py-2 whitespace-nowrap text-center border-b border-white/[0.05]">
-            <div className="flex items-center justify-center gap-1">
-              {opts.allowCopyToDraft && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftSets(
-                      row.sets.map((s) => ({
-                        reps: String(s.reps || 10),
-                        weightKg: String(s.weightKg ?? 0),
-                        durationMin: String(s.durationMin ?? 20),
-                      }))
-                    );
-                    closeExerciseHistory();
-                  }}
-                  className="h-6 px-2 text-[9.5px] font-bold bg-red-600 hover:bg-red-500 text-white rounded"
-                >
-                  Use
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleRemoveExerciseForDate(row.date, row.id)}
-                aria-label={`Delete ${row.name} on ${row.date}`}
-                className="p-1 text-zinc-500 hover:text-red-400"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            </div>
-          </td>
-        </tr>
-      );
-    };
+    const dayBlocks = Array.from(dayMap.entries()).map(([date, dayItems]) => {
+      const muscleMap = new Map<CanonicalMuscleKey, FlatWorkoutRecord[]>();
+      for (const item of dayItems) {
+        const mk = resolveMuscleKey(item.muscleGroup, item.category);
+        const mList = muscleMap.get(mk);
+        if (mList) mList.push(item);
+        else muscleMap.set(mk, [item]);
+      }
+
+      const muscleBlocks = Array.from(muscleMap.entries()).map(([mk, mItems]) => ({
+        mk,
+        items: mItems,
+        totalReps: mItems.reduce((sum, x) => sum + x.totalReps, 0),
+        totalBurn: mItems.reduce((sum, x) => sum + x.caloriesBurned, 0),
+      }));
+
+      return {
+        date,
+        dayShort: dayItems[0]?.dayShort ?? getDayShortName(date),
+        rowSpan: dayItems.length,
+        totalReps: dayItems.reduce((sum, x) => sum + x.totalReps, 0),
+        totalBurn: dayItems.reduce((sum, x) => sum + x.caloriesBurned, 0),
+        muscleBlocks,
+      };
+    });
 
     return (
       <div
         tabIndex={0}
         role="region"
         aria-labelledby={opts.headingId}
-        className={`overflow-auto max-w-full ${opts.maxHeightClass ?? 'max-h-[340px]'} rounded-xl border border-white/10 bg-[#131317]`}
+        className={`overflow-auto max-w-full ${opts.maxHeightClass ?? 'max-h-[360px]'} rounded-xl border border-white/20 bg-[#131317]`}
       >
         <table className="w-full text-left border-separate border-spacing-0 text-[10.5px]">
           <caption className="sr-only">{opts.captionText}</caption>
           <thead className="sticky top-0 z-20 bg-[#09090B] text-white">
             <tr>
-              <th scope="col" className="sticky left-0 z-30 bg-[#09090B] px-2.5 py-2 font-bold whitespace-nowrap border-b border-white/15">
-                Date
+              <th
+                rowSpan={2}
+                scope="col"
+                className="sticky left-0 z-30 bg-[#09090B] px-2.5 py-2 font-bold whitespace-nowrap border-r border-b border-white/20 align-middle"
+              >
+                Date / Day
               </th>
-              <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15">
-                Day
-              </th>
-              <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="bg-[#09090B] px-2 py-2 font-bold whitespace-nowrap border-r border-b border-white/20 align-middle"
+              >
                 Muscle
               </th>
-              <th scope="col" className="px-2.5 py-2 font-bold whitespace-nowrap border-b border-white/15">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="bg-[#09090B] px-2.5 py-2 font-bold whitespace-nowrap border-r border-b border-white/20 align-middle"
+              >
                 Workout
               </th>
               {Array.from({ length: maxSetCols }, (_, idx) => (
-                <th key={idx} scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+                <th
+                  key={idx}
+                  colSpan={2}
+                  scope="colgroup"
+                  className="bg-[#09090B] px-2 py-1 font-bold whitespace-nowrap border-r border-b border-white/15 text-center"
+                >
                   Set {idx + 1}
                 </th>
               ))}
-              <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="bg-[#09090B] px-2 py-2 font-bold whitespace-nowrap border-r border-b border-white/20 text-right align-middle"
+              >
                 Reps
               </th>
-              <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="bg-[#09090B] px-2 py-2 font-bold whitespace-nowrap border-r border-b border-white/20 text-right align-middle"
+              >
                 Burn
               </th>
-              <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="bg-[#09090B] px-2 py-2 font-bold whitespace-nowrap border-b border-white/20 text-center align-middle"
+              >
                 Act
               </th>
             </tr>
+            <tr>
+              {Array.from({ length: maxSetCols }, (_, idx) => (
+                <React.Fragment key={idx}>
+                  <th
+                    scope="col"
+                    className="bg-[#0E0E13] px-1.5 py-1 text-[9px] font-semibold text-zinc-400 whitespace-nowrap border-r border-b border-white/20 text-center"
+                  >
+                    kg/m
+                  </th>
+                  <th
+                    scope="col"
+                    className="bg-[#0E0E13] px-1.5 py-1 text-[9px] font-semibold text-zinc-400 whitespace-nowrap border-r border-b border-white/20 text-center"
+                  >
+                    reps
+                  </th>
+                </React.Fragment>
+              ))}
+            </tr>
           </thead>
           <tbody>
-            {groups.map((grp) => {
-              const isGrouped = groupBy !== 'none';
-              const isCollapsed = isGrouped && Boolean(collapsedTableGroups[grp.id]);
-              return (
-                <React.Fragment key={grp.id}>
-                  {isGrouped && (
-                    <tr className="bg-[#0F1016]">
-                      <th
-                        colSpan={totalCols}
-                        scope="colgroup"
-                        className="px-2.5 py-1.5 bg-[#0F1016] border-y border-red-500/25 text-left"
-                      >
-                        <div className="sticky left-2.5 w-fit flex items-center gap-2 whitespace-nowrap">
+            {dayBlocks.map((dayBlock, dIdx) => {
+              const isLastDayBlock = dIdx === dayBlocks.length - 1;
+              const dayBottomBorder = isLastDayBlock ? 'border-b border-white/10' : 'border-b-2 border-red-500/40';
+              let workoutOrdinal = 0;
+
+              return dayBlock.muscleBlocks.map((mBlock, mIdx) => {
+                const isLastMuscleInDay = mIdx === dayBlock.muscleBlocks.length - 1;
+                const muscleBottomBorder = isLastMuscleInDay ? dayBottomBorder : 'border-b border-white/20';
+                const theme = MUSCLE_THEMES[mBlock.mk];
+
+                return mBlock.items.map((row, wIdx) => {
+                  const isFirstOfDay = mIdx === 0 && wIdx === 0;
+                  const isFirstOfMuscle = wIdx === 0;
+                  const isLastOfMuscle = wIdx === mBlock.items.length - 1;
+                  const rowBottomBorder = isLastOfMuscle ? muscleBottomBorder : 'border-b border-white/10';
+                  const rowBg = workoutOrdinal % 2 === 0 ? 'bg-[#18181E]' : 'bg-[#131317]';
+                  const isCardio = row.category === 'cardio' || row.category === 'hiit';
+                  workoutOrdinal += 1;
+
+                  return (
+                    <tr key={`${row.date}-${row.id}`} className={`${rowBg} hover:bg-white/[0.04]`}>
+                      {isFirstOfDay && (
+                        <th
+                          scope="row"
+                          rowSpan={dayBlock.rowSpan}
+                          className={`sticky left-0 z-10 bg-[#14141A] px-2 py-2 font-mono align-middle whitespace-nowrap border-r border-white/20 ${dayBottomBorder}`}
+                        >
                           <button
                             type="button"
-                            onClick={() =>
-                              setCollapsedTableGroups((prev) => ({
-                                ...prev,
-                                [grp.id]: !prev[grp.id],
-                              }))
-                            }
-                            aria-expanded={!isCollapsed}
-                            className="flex items-center gap-1.5 text-[10.5px] font-bold text-white hover:text-red-300"
+                            onClick={() => {
+                              setInspectedRecordDate(dayBlock.date);
+                              setRecordsTab('day');
+                            }}
+                            className="flex flex-col items-start text-left hover:text-red-300"
                           >
-                            {isCollapsed ? (
-                              <ChevronRight className="w-3.5 h-3.5 text-red-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-red-400" />
-                            )}
-                            {groupBy === 'day' ? (
-                              <span className="font-mono">
-                                {grp.date} ({grp.dayShort})
-                              </span>
-                            ) : (
-                              grp.muscleKey && (
-                                <span className="flex items-center gap-1">
-                                  <span
-                                    className={`w-2 h-2 rounded-full ${MUSCLE_THEMES[grp.muscleKey].dotClass}`}
-                                  />
-                                  <span>{MUSCLE_THEMES[grp.muscleKey].label} Sub-Division</span>
-                                </span>
-                              )
-                            )}
+                            <span className="font-bold text-white text-[10.5px] leading-tight">
+                              {dayBlock.date}
+                            </span>
+                            <span className="text-[9px] text-zinc-400 leading-tight mt-0.5">
+                              {dayBlock.dayShort} · <strong className="text-red-400">{dayBlock.totalBurn}k</strong>
+                            </span>
                           </button>
+                        </th>
+                      )}
 
-                          {groupBy === 'day' && (
-                            <div className="flex items-center gap-1">
-                              {grp.muscles.map((mk) => (
-                                <span
-                                  key={mk}
-                                  className={`px-1.5 py-0.2 rounded text-[8.5px] font-bold border ${MUSCLE_THEMES[mk].pillClass}`}
-                                >
-                                  {MUSCLE_THEMES[mk].shortLabel}
-                                </span>
-                              ))}
-                            </div>
+                      {isFirstOfMuscle && (
+                        <td
+                          rowSpan={mBlock.items.length}
+                          className={`bg-[#16161D] px-2 py-2 align-middle whitespace-nowrap border-r border-white/20 ${muscleBottomBorder}`}
+                        >
+                          <div className="flex flex-col items-start gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                opts.onMuscleBadgeClick
+                                  ? opts.onMuscleBadgeClick(mBlock.mk)
+                                  : setRecordsMuscleFilter((prev) => (prev === mBlock.mk ? 'all' : mBlock.mk))
+                              }
+                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${theme.pillClass} hover:opacity-90`}
+                              title={`Filter ${theme.label} records`}
+                            >
+                              {theme.shortLabel}
+                            </button>
+                            <span className="text-[8.5px] font-mono text-zinc-400">
+                              {mBlock.items.length}w · {mBlock.totalReps}r
+                            </span>
+                          </div>
+                        </td>
+                      )}
+
+                      <td className={`px-2.5 py-2 font-semibold text-white whitespace-nowrap border-r border-white/15 ${rowBottomBorder}`}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openExerciseHistory({
+                              name: row.name,
+                              muscleGroup: row.muscleGroup,
+                              category: row.category,
+                              exerciseId: row.exerciseId,
+                            })
+                          }
+                          className="hover:text-red-300 text-left"
+                        >
+                          {row.name}
+                        </button>
+                      </td>
+
+                      {Array.from({ length: maxSetCols }, (_, sIdx) => {
+                        const s = row.sets[sIdx];
+                        if (s && isCardio) {
+                          return (
+                            <td
+                              key={sIdx}
+                              colSpan={2}
+                              className={`px-1.5 py-2 font-mono text-zinc-200 whitespace-nowrap text-center border-r border-white/15 ${rowBottomBorder}`}
+                            >
+                              {s.durationMin ?? 20}m
+                            </td>
+                          );
+                        }
+                        return (
+                          <React.Fragment key={sIdx}>
+                            <td className={`px-1.5 py-2 font-mono text-white whitespace-nowrap text-center border-r border-white/10 ${rowBottomBorder}`}>
+                              {s ? `${s.weightKg}kg` : '—'}
+                            </td>
+                            <td className={`px-1.5 py-2 font-mono text-red-300 whitespace-nowrap text-center border-r border-white/15 ${rowBottomBorder}`}>
+                              {s ? s.reps : '—'}
+                            </td>
+                          </React.Fragment>
+                        );
+                      })}
+
+                      <td className={`px-2 py-2 font-mono font-bold text-zinc-100 whitespace-nowrap text-right border-r border-white/15 ${rowBottomBorder}`}>
+                        {row.totalReps}
+                      </td>
+                      <td className={`px-2 py-2 font-mono font-bold text-red-400 whitespace-nowrap text-right border-r border-white/15 ${rowBottomBorder}`}>
+                        {row.aiBurnStatus === 'pending' ? '...' : `${row.caloriesBurned}k`}
+                      </td>
+                      <td className={`px-2 py-2 whitespace-nowrap text-center ${rowBottomBorder}`}>
+                        <div className="flex items-center justify-center gap-1">
+                          {opts.allowCopyToDraft && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraftSets(
+                                  row.sets.map((s) => ({
+                                    reps: String(s.reps || 10),
+                                    weightKg: String(s.weightKg ?? 0),
+                                    durationMin: String(s.durationMin ?? 20),
+                                  }))
+                                );
+                                closeExerciseHistory();
+                              }}
+                              className="h-6 px-2 text-[9.5px] font-bold bg-red-600 hover:bg-red-500 text-white rounded"
+                            >
+                              Use
+                            </button>
                           )}
-
-                          <span className="text-[9.5px] font-mono text-zinc-400">
-                            {grp.items.length} workout{grp.items.length === 1 ? '' : 's'} · {grp.totalReps}r ·{' '}
-                            <strong className="text-red-400">{grp.totalBurn}k</strong>
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExerciseForDate(row.date, row.id)}
+                            aria-label={`Delete ${row.name} on ${row.date}`}
+                            className="p-1 text-zinc-500 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
                         </div>
-                      </th>
+                      </td>
                     </tr>
-                  )}
-                  {!isCollapsed &&
-                    grp.items.map((row, idx) => renderDataRow(row, idx, isGrouped))}
-                </React.Fragment>
-              );
+                  );
+                });
+              });
             })}
           </tbody>
         </table>
