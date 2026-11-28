@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Camera,
@@ -8,11 +8,13 @@ import {
   ExternalLink,
   ImagePlus,
   Loader2,
+  Pencil,
   PenLine,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import type {
@@ -44,18 +46,69 @@ interface FoodTrackerViewProps {
   onAddCustomFood: (food: FoodCatalogItem) => void;
 }
 
+type PortionSize = 'small' | 'medium' | 'large';
+
+const SIZE_OPTIONS: Array<{ id: PortionSize; label: string; short: string; multiplier: number }> = [
+  { id: 'small', label: 'Small', short: 'S · 0.75×', multiplier: 0.75 },
+  { id: 'medium', label: 'Medium', short: 'M · 1×', multiplier: 1 },
+  { id: 'large', label: 'Large', short: 'L · 1.35×', multiplier: 1.35 },
+];
+
 interface DetectedPlateRow {
   item: FoodCatalogItem;
   unit: FoodUnit;
   quantity: number;
+  size: PortionSize;
 }
 
-const MEALS: Array<{ id: MealType; label: string }> = [
-  { id: 'breakfast', label: 'Breakfast' },
-  { id: 'morning_snack', label: 'Morning' },
-  { id: 'lunch', label: 'Lunch' },
-  { id: 'evening_snack', label: 'Evening' },
-  { id: 'dinner', label: 'Dinner' },
+const MEALS: Array<{
+  id: MealType;
+  label: string;
+  accentBorder: string;
+  dotColor: string;
+  badgeClass: string;
+  kcalColor: string;
+}> = [
+  {
+    id: 'breakfast',
+    label: 'Breakfast',
+    accentBorder: 'border-l-amber-400',
+    dotColor: 'bg-amber-400',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+    kcalColor: 'text-amber-300',
+  },
+  {
+    id: 'morning_snack',
+    label: 'Morning',
+    accentBorder: 'border-l-sky-400',
+    dotColor: 'bg-sky-400',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+    kcalColor: 'text-sky-300',
+  },
+  {
+    id: 'lunch',
+    label: 'Lunch',
+    accentBorder: 'border-l-red-500',
+    dotColor: 'bg-red-500',
+    badgeClass: 'bg-red-500/15 text-red-300 border-red-500/40',
+    kcalColor: 'text-red-400',
+  },
+  {
+    id: 'evening_snack',
+    label: 'Evening',
+    accentBorder: 'border-l-violet-400',
+    dotColor: 'bg-violet-400',
+    badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
+    kcalColor: 'text-violet-300',
+  },
+  {
+    id: 'dinner',
+    label: 'Dinner',
+    accentBorder: 'border-l-emerald-400',
+    dotColor: 'bg-emerald-400',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    kcalColor: 'text-emerald-300',
+  },
 ];
 
 const SHORT_UNIT_LABELS: Record<FoodUnit, string> = {
@@ -75,10 +128,24 @@ const SHORT_UNIT_LABELS: Record<FoodUnit, string> = {
   glass: 'glass',
 };
 
-/**
- * Compresses mobile camera photos client-side (max 1024px, JPEG 0.82)
- * with a FileReader fallback for HEIC / large mobile photos so uploads never fail silently.
- */
+function getSizeMultiplier(size: PortionSize): number {
+  return SIZE_OPTIONS.find((s) => s.id === size)?.multiplier ?? 1;
+}
+
+function scaleUnitWeights(
+  weights: Partial<Record<FoodUnit, number>>,
+  multiplier: number
+): Partial<Record<FoodUnit, number>> {
+  if (multiplier === 1) return weights;
+  const scaled: Partial<Record<FoodUnit, number>> = {};
+  for (const [k, v] of Object.entries(weights)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      scaled[k as FoodUnit] = round1(v * multiplier);
+    }
+  }
+  return scaled;
+}
+
 async function readFileAsDataUrl(file: File): Promise<{ dataUrl: string; base64: string; mime: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -148,8 +215,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [activeFood, setActiveFood] = useState<FoodCatalogItem | null>(null);
   const [unit, setUnit] = useState<FoodUnit>('g');
   const [quantityStr, setQuantityStr] = useState<string>('1');
+  const [portionSize, setPortionSize] = useState<PortionSize>('medium');
 
-  // AI Meal Photo Scanner + Auto-Calorie Counter
+  // AI Meal Photo Scanner + In-App Live Camera fallback
   const [aiImagePreview, setAiImagePreview] = useState<string | null>(null);
   const [aiImageBase64, setAiImageBase64] = useState<string | null>(null);
   const [aiImageMime, setAiImageMime] = useState<string | null>(null);
@@ -161,7 +229,13 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [aiSources, setAiSources] = useState<GroundingSource[]>([]);
   const [addedToast, setAddedToast] = useState<string | null>(null);
 
-  // Dedicated Manual Food Entry (Direct Meal Log OR Save Per-100g Food)
+  // In-app live camera stream (for mobile browsers/WebViews where OS file picker is blocked)
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Dedicated Manual Food Entry
   const [manualMode, setManualMode] = useState<'direct' | 'library'>('direct');
   const [customName, setCustomName] = useState('');
   const [customCal, setCustomCal] = useState('');
@@ -170,13 +244,88 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [customFat, setCustomFat] = useState('');
   const [customFiber, setCustomFiber] = useState('');
   const [customServingGrams, setCustomServingGrams] = useState('150');
+  const [manualSize, setManualSize] = useState<PortionSize>('medium');
   const [manualFormError, setManualFormError] = useState<string | null>(null);
 
+  // Edit Logged Food Entry Modal state
+  const [editingEntry, setEditingEntry] = useState<FoodLogEntry | null>(null);
+  const [editMeal, setEditMeal] = useState<MealType>('lunch');
+  const [editUnit, setEditUnit] = useState<FoodUnit>('g');
+  const [editQtyStr, setEditQtyStr] = useState('1');
+  const [editCaloriesStr, setEditCaloriesStr] = useState('0');
+  const [editProteinStr, setEditProteinStr] = useState('0');
+  const [editCarbsStr, setEditCarbsStr] = useState('0');
+  const [editFatStr, setEditFatStr] = useState('0');
+  const [editFiberStr, setEditFiberStr] = useState('0');
+
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const replacePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const targets = calculateDailyTargets(profile);
+
+  const stopLiveCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    setAiError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError('Live camera is unavailable in this browser. Use the Choose Photo / File button above.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch {
+      setCameraError('Camera permission denied or unavailable. Please allow camera access or pick a photo file.');
+    }
+  };
+
+  const captureLiveCameraFrame = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    stopLiveCamera();
+    setAiImagePreview(dataUrl);
+    setAiImageBase64(base64);
+    setAiImageMime('image/jpeg');
+    void runAISearch(photoHint, base64, 'image/jpeg');
+  };
 
   const dayLogs = useMemo(
     () => foodLogs.filter((entry) => entry.date === selectedDate),
@@ -215,19 +364,29 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   );
 
   const parsedQty = Math.max(0, Number(quantityStr) || 0);
+  const sizeMultiplier = getSizeMultiplier(portionSize);
 
   const liveCalc = useMemo(() => {
     if (!activeFood) {
       return { gramsEquivalent: 0, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
     }
-    return calculateFoodNutrition(activeFood.per100g, activeFood.unitWeights, unit, parsedQty);
-  }, [activeFood, unit, parsedQty]);
+    const scaledWeights = scaleUnitWeights(activeFood.unitWeights, sizeMultiplier);
+    const effectiveQty = unit === 'g' || unit === 'kg' || unit === 'oz' || unit === 'lb' || unit === 'ml'
+      ? parsedQty * sizeMultiplier
+      : parsedQty;
+    return calculateFoodNutrition(activeFood.per100g, scaledWeights, unit, effectiveQty);
+  }, [activeFood, unit, parsedQty, sizeMultiplier]);
 
-  // Auto-calculated totals across all items detected in uploaded photo / AI scan
   const detectedPlateTotals = useMemo(() => {
     return detectedPlateRows.reduce(
       (acc, row) => {
-        const calc = calculateFoodNutrition(row.item.per100g, row.item.unitWeights, row.unit, row.quantity);
+        const mult = getSizeMultiplier(row.size);
+        const calc = calculateFoodNutrition(
+          row.item.per100g,
+          scaleUnitWeights(row.item.unitWeights, mult),
+          row.unit,
+          row.unit === 'g' || row.unit === 'ml' ? row.quantity * mult : row.quantity
+        );
         return {
           calories: acc.calories + calc.calories,
           protein: round1(acc.protein + calc.protein),
@@ -244,6 +403,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     setActiveFood(food);
     setUnit(food.defaultUnit);
     setQuantityStr(String(food.defaultQuantity > 0 ? food.defaultQuantity : 1));
+    setPortionSize('medium');
   };
 
   const handleUnitChange = (nextUnit: FoodUnit) => {
@@ -266,17 +426,28 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     window.setTimeout(() => setAddedToast(null), 3500);
   };
 
-  const logCatalogItem = (food: FoodCatalogItem, logUnit: FoodUnit, logQty: number) => {
-    const calc = calculateFoodNutrition(food.per100g, food.unitWeights, logUnit, logQty);
+  const logCatalogItem = (
+    food: FoodCatalogItem,
+    logUnit: FoodUnit,
+    logQty: number,
+    size: PortionSize = 'medium'
+  ) => {
+    const mult = getSizeMultiplier(size);
+    const scaledWeights = scaleUnitWeights(food.unitWeights, mult);
+    const isExactWeightUnit = logUnit === 'g' || logUnit === 'kg' || logUnit === 'oz' || logUnit === 'lb' || logUnit === 'ml';
+    const finalQty = isExactWeightUnit ? round1(logQty * mult) : logQty;
+    const calc = calculateFoodNutrition(food.per100g, scaledWeights, logUnit, finalQty);
+    const sizeLabel = size === 'medium' ? '' : ` (${size === 'small' ? 'Small' : 'Large'})`;
+
     const entry: FoodLogEntry = {
       id: `food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       date: selectedDate,
       meal: selectedMeal,
       foodId: food.id,
-      foodName: food.name,
+      foodName: `${food.name}${sizeLabel}`,
       category: food.category,
       unit: logUnit,
-      quantity: logQty,
+      quantity: finalQty,
       gramsEquivalent: calc.gramsEquivalent,
       calories: calc.calories,
       protein: calc.protein,
@@ -284,7 +455,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       fat: calc.fat,
       fiber: calc.fiber,
       per100g: food.per100g,
-      unitWeights: food.unitWeights,
+      unitWeights: scaledWeights,
       timestamp: new Date().toISOString(),
     };
     onAddFoodLog(entry);
@@ -293,9 +464,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
   const handleLogActiveFood = () => {
     if (!activeFood || parsedQty <= 0) return;
-    const calc = logCatalogItem(activeFood, unit, parsedQty);
+    const calc = logCatalogItem(activeFood, unit, parsedQty, portionSize);
     const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-    showToast(`Added ${parsedQty} ${unit} ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
+    showToast(`Added ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
     setActiveFood(null);
   };
 
@@ -304,7 +475,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     let totalKcal = 0;
     for (const row of detectedPlateRows) {
       if (row.quantity > 0) {
-        const calc = logCatalogItem(row.item, row.unit, row.quantity);
+        const calc = logCatalogItem(row.item, row.unit, row.quantity, row.size);
         totalKcal += calc.calories;
       }
     }
@@ -338,6 +509,55 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       fat: calc.fat,
       fiber: calc.fiber,
     });
+  };
+
+  const openEditFoodModal = (entry: FoodLogEntry) => {
+    setEditingEntry(entry);
+    setEditMeal(entry.meal);
+    setEditUnit(entry.unit);
+    setEditQtyStr(String(entry.quantity));
+    setEditCaloriesStr(String(entry.calories));
+    setEditProteinStr(String(entry.protein));
+    setEditCarbsStr(String(entry.carbs));
+    setEditFatStr(String(entry.fat));
+    setEditFiberStr(String(entry.fiber));
+  };
+
+  const recalculateEditModalFromPortion = (nextUnit: FoodUnit, nextQty: number) => {
+    if (!editingEntry) return;
+    const calc = calculateFoodNutrition(
+      editingEntry.per100g,
+      editingEntry.unitWeights,
+      nextUnit,
+      Math.max(0.1, nextQty)
+    );
+    setEditCaloriesStr(String(calc.calories));
+    setEditProteinStr(String(calc.protein));
+    setEditCarbsStr(String(calc.carbs));
+    setEditFatStr(String(calc.fat));
+    setEditFiberStr(String(calc.fiber));
+  };
+
+  const handleSaveEditedFood = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry) return;
+    const qty = Math.max(0.1, Number(editQtyStr) || 0.1);
+    const calc = calculateFoodNutrition(editingEntry.per100g, editingEntry.unitWeights, editUnit, qty);
+    onUpdateFoodLog(editingEntry.id, {
+      ...editingEntry,
+      meal: editMeal,
+      unit: editUnit,
+      quantity: qty,
+      gramsEquivalent: calc.gramsEquivalent,
+      calories: Math.max(0, Math.round(Number(editCaloriesStr) || 0)),
+      protein: Math.max(0, round1(Number(editProteinStr) || 0)),
+      carbs: Math.max(0, round1(Number(editCarbsStr) || 0)),
+      fat: Math.max(0, round1(Number(editFatStr) || 0)),
+      fiber: Math.max(0, round1(Number(editFiberStr) || 0)),
+      timestamp: new Date().toISOString(),
+    });
+    showToast(`Updated ${editingEntry.foodName}`);
+    setEditingEntry(null);
   };
 
   const runAISearch = async (
@@ -439,6 +659,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             item,
             unit: item.defaultUnit,
             quantity: item.defaultQuantity > 0 ? item.defaultQuantity : 1,
+            size: 'medium',
           }))
         );
         if (!imgBase64 && items.length === 1) {
@@ -476,6 +697,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             item,
             unit: item.defaultUnit,
             quantity: item.defaultQuantity > 0 ? item.defaultQuantity : 1,
+            size: 'medium',
           }))
         );
         setAiSources([]);
@@ -500,7 +722,6 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       setAiImagePreview(dataUrl);
       setAiImageBase64(base64);
       setAiImageMime(mime);
-      // Automatically scan and calculate calories immediately upon upload
       void runAISearch(photoHint, base64, mime);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Failed to read meal image.');
@@ -526,43 +747,50 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       return;
     }
 
-    const servingG = Math.max(1, Number(customServingGrams) || 100);
+    const mult = getSizeMultiplier(manualSize);
+    const servingG = Math.max(1, round1((Number(customServingGrams) || 100) * mult));
     const proVal = Math.max(0, Number(customPro) || 0);
     const carbVal = Math.max(0, Number(customCarb) || 0);
     const fatVal = Math.max(0, Number(customFat) || 0);
     const fiberVal = Math.max(0, Number(customFiber) || 0);
 
     if (manualMode === 'direct') {
+      const scaledCal = Math.round(calVal * mult);
+      const scaledPro = round1(proVal * mult);
+      const scaledCarb = round1(carbVal * mult);
+      const scaledFat = round1(fatVal * mult);
+      const scaledFiber = round1(fiberVal * mult);
       const factor = 100 / servingG;
       const per100g = {
-        calories: round1(calVal * factor),
-        protein: round1(proVal * factor),
-        carbs: round1(carbVal * factor),
-        fat: round1(fatVal * factor),
-        fiber: round1(fiberVal * factor),
+        calories: round1(scaledCal * factor),
+        protein: round1(scaledPro * factor),
+        carbs: round1(scaledCarb * factor),
+        fat: round1(scaledFat * factor),
+        fiber: round1(scaledFiber * factor),
       };
+      const sizeLabel = manualSize === 'medium' ? '' : ` (${manualSize === 'small' ? 'Small' : 'Large'})`;
       const entry: FoodLogEntry = {
         id: `manual-food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         date: selectedDate,
         meal: selectedMeal,
         foodId: `manual-${Date.now()}`,
-        foodName: trimmedName,
+        foodName: `${trimmedName}${sizeLabel}`,
         category: 'Manual Entry',
         unit: 'g',
         quantity: servingG,
         gramsEquivalent: servingG,
-        calories: Math.round(calVal),
-        protein: round1(proVal),
-        carbs: round1(carbVal),
-        fat: round1(fatVal),
-        fiber: round1(fiberVal),
+        calories: scaledCal,
+        protein: scaledPro,
+        carbs: scaledCarb,
+        fat: scaledFat,
+        fiber: scaledFiber,
         per100g,
         unitWeights: { plate: servingG, bowl: servingG, piece: servingG },
         timestamp: new Date().toISOString(),
       };
       onAddFoodLog(entry);
       const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-      showToast(`Logged ${trimmedName} (${entry.calories} kcal) to ${mealName}`);
+      showToast(`Logged ${entry.foodName} (${entry.calories} kcal) to ${mealName}`);
     } else {
       const item: FoodCatalogItem = {
         id: `custom-${Date.now()}`,
@@ -576,8 +804,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           fiber: fiberVal,
         },
         unitWeights: {
-          bowl: Math.max(10, servingG),
-          piece: Math.max(10, servingG),
+          bowl: Math.max(10, Number(customServingGrams) || 150),
+          piece: Math.max(10, Number(customServingGrams) || 100),
         },
         defaultUnit: 'g',
         defaultQuantity: 100,
@@ -656,7 +884,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           <div>
             <h2 className="text-base sm:text-lg font-bold text-white">Log Food &amp; Auto-Count Calories</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Upload a meal photo to auto-count calories, search any dish, or enter manually
+              Upload a photo, snap live camera, search any dish (with Small/Medium/Large), or enter manually
             </p>
           </div>
           {aiProviderBadge && (
@@ -690,7 +918,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           ))}
         </div>
 
-        {/* Input Method Tabs: Photo Scan | Search & AI | Manual Entry */}
+        {/* Input Method Tabs */}
         <div
           className="grid grid-cols-3 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
@@ -743,11 +971,40 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </button>
         </div>
 
-        {/* 1. MEAL PHOTO UPLOAD & AUTO-CALORIE SCANNER */}
+        {/* 1. MEAL PHOTO UPLOAD & IN-APP LIVE CAMERA */}
         {inputMode === 'photo' && (
           <div role="tabpanel" aria-labelledby="food-tab-photo" className="space-y-3">
-            {!aiImagePreview ? (
-              <div className="border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 sm:p-5 space-y-3">
+            {cameraOpen ? (
+              <div className="p-3 rounded-2xl bg-[#18181E] border border-red-500/40 space-y-3">
+                <div className="relative rounded-xl overflow-hidden bg-black aspect-[4/3]">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={captureLiveCameraFrame}
+                    className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Capture &amp; Count Calories
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopLiveCamera}
+                    className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#09090B] border border-white/15 text-zinc-300 text-xs font-semibold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : !aiImagePreview ? (
+              <div className="border border-dashed border-zinc-700 bg-[#18181E] rounded-2xl p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-2xl bg-red-600/15 border border-red-500/35 flex items-center justify-center shrink-0">
                     <ImagePlus className="w-5 h-5 text-red-400" />
@@ -755,24 +1012,40 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white">Upload or Snap Meal Photo</p>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      Tap below to take a photo or pick from gallery — calories count automatically
+                      Choose a file from device/gallery or open live camera directly
                     </p>
                   </div>
                 </div>
 
-                <div>
-                  <label htmlFor="meal-photo-native" className="block text-[11px] font-medium text-zinc-400 mb-1.5">
-                    Select from Camera or Gallery
-                  </label>
-                  <input
-                    id="meal-photo-native"
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handleImageUpload(e)}
-                    className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[42px] file:px-4 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
-                  />
+                <div className="space-y-2.5">
+                  <div>
+                    <label htmlFor="meal-photo-native" className="block text-[11px] font-medium text-zinc-400 mb-1.5">
+                      Choose Photo / File (all formats)
+                    </label>
+                    <input
+                      id="meal-photo-native"
+                      ref={photoInputRef}
+                      type="file"
+                      onChange={(e) => void handleImageUpload(e)}
+                      className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[42px] file:px-4 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void startLiveCamera()}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#09090B] border border-red-500/45 hover:bg-red-600/15 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Video className="w-4 h-4 text-red-400 shrink-0" />
+                    Open Live Camera in App (Mobile Backup)
+                  </button>
                 </div>
+
+                {cameraError && (
+                  <p role="alert" className="text-xs text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-xl px-3 py-2">
+                    {cameraError}
+                  </p>
+                )}
               </div>
             ) : (
               <div className="p-3 rounded-2xl bg-[#18181E] border border-red-500/30 space-y-3">
@@ -809,25 +1082,30 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   </button>
                 </div>
 
-                <div>
-                  <label htmlFor="meal-photo-replace" className="block text-[11px] text-zinc-400 mb-1">
-                    Upload a different meal photo
-                  </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     id="meal-photo-replace"
-                    ref={cameraInputRef}
+                    ref={replacePhotoInputRef}
                     type="file"
-                    accept="image/*"
+                    aria-label="Upload a different meal photo"
                     onChange={(e) => void handleImageUpload(e)}
                     className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/10 rounded-xl p-1 cursor-pointer file:mr-2.5 file:min-h-[36px] file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-zinc-800 file:hover:bg-zinc-700 file:text-white file:text-xs file:font-semibold file:cursor-pointer"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void startLiveCamera()}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-[#09090B] border border-white/15 hover:border-red-500/50 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Video className="w-3.5 h-3.5 text-red-400" />
+                    Snap New Photo
+                  </button>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     aria-label="Optional dish hint"
-                    placeholder="Optional hint (e.g. 2 idli + sambar)..."
+                    placeholder="Optional hint (e.g. 2 masala dosa, small poori)..."
                     value={photoHint}
                     onChange={(e) => setPhotoHint(e.target.value)}
                     className="w-full flex-1 min-h-[44px] px-3 py-2 text-base sm:text-xs bg-[#09090B] text-white placeholder:text-zinc-500 border border-white/10 rounded-xl"
@@ -858,7 +1136,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     ref={searchInputRef}
                     type="search"
                     aria-label="Search any food or dish"
-                    placeholder="Search food (e.g. chicken biryani, oats, idli)..."
+                    placeholder="Search dosa, poori, idli, chicken..."
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
@@ -894,10 +1172,10 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     </span>
                     <div className="min-w-0">
                       <p className="text-xs sm:text-sm font-bold text-white truncate">
-                        Estimate exact calories for &ldquo;{searchQuery.trim()}&rdquo;
+                        Estimate calories for &ldquo;{searchQuery.trim()}&rdquo;
                       </p>
                       <p className="text-[11px] text-red-200/80">
-                        AI nutrition estimates &amp; household serving weights
+                        Includes Small / Medium / Large size scaling
                       </p>
                     </div>
                   </div>
@@ -925,7 +1203,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                           <span className="text-xs font-mono tabular-nums font-bold text-white block">
                             {food.per100g.calories} kcal
                           </span>
-                          <span className="text-[10px] text-red-400 font-semibold">Select qty</span>
+                          <span className="text-[10px] text-red-400 font-semibold">Pick size &amp; qty</span>
                         </div>
                       </button>
                     ))}
@@ -964,6 +1242,28 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               </div>
 
+              {manualMode === 'direct' && (
+                <div>
+                  <span className="block text-[11px] font-medium text-zinc-400 mb-1">Serving Size</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {SIZE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setManualSize(opt.id)}
+                        className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                          manualSize === opt.id
+                            ? 'bg-red-600 text-white border-red-500'
+                            : 'bg-[#09090B] text-zinc-300 border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        {opt.label} ({opt.multiplier}×)
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label htmlFor="manual-food-name" className="block text-[11px] font-medium text-zinc-400 mb-1">
@@ -973,7 +1273,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     id="manual-food-name"
                     type="text"
                     required
-                    placeholder="e.g. Homemade Upma"
+                    placeholder="e.g. Homemade Dosa / Poori"
                     value={customName}
                     onChange={(e) => {
                       setCustomName(e.target.value);
@@ -984,7 +1284,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="manual-food-grams" className="block text-[11px] font-medium text-zinc-400 mb-1">
-                    {manualMode === 'direct' ? 'Serving Weight (g)' : '1 Bowl / Serving Weight (g)'}
+                    {manualMode === 'direct' ? 'Base Weight (g)' : '1 Serving Weight (g)'}
                   </label>
                   <input
                     id="manual-food-grams"
@@ -1154,11 +1454,12 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded-2xl overflow-hidden bg-[#18181E]">
               {detectedPlateRows.map((row, idx) => {
                 const rowUnits = getAvailableUnitsForFood(row.item);
+                const mult = getSizeMultiplier(row.size);
                 const rowCalc = calculateFoodNutrition(
                   row.item.per100g,
-                  row.item.unitWeights,
+                  scaleUnitWeights(row.item.unitWeights, mult),
                   row.unit,
-                  row.quantity
+                  row.unit === 'g' || row.unit === 'ml' ? row.quantity * mult : row.quantity
                 );
                 return (
                   <div
@@ -1182,6 +1483,21 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <select
+                        aria-label={`Size for ${row.item.name}`}
+                        value={row.size}
+                        onChange={(e) => {
+                          const nextSize = e.target.value as PortionSize;
+                          setDetectedPlateRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, size: nextSize } : r))
+                          );
+                        }}
+                        className="min-h-[38px] px-1.5 py-1 text-xs bg-[#09090B] text-zinc-200 border border-white/10 rounded-xl"
+                      >
+                        <option value="small">Small</option>
+                        <option value="medium">Med</option>
+                        <option value="large">Large</option>
+                      </select>
                       <input
                         type="number"
                         step="any"
@@ -1194,7 +1510,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                             prev.map((r, i) => (i === idx ? { ...r, quantity: nextQty } : r))
                           );
                         }}
-                        className="w-16 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                        className="w-14 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
                       />
                       <select
                         aria-label={`Unit for ${row.item.name}`}
@@ -1219,7 +1535,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const calc = logCatalogItem(row.item, row.unit, row.quantity);
+                          const calc = logCatalogItem(row.item, row.unit, row.quantity, row.size);
                           showToast(`Added ${row.item.name} (${calc.calories} kcal)`);
                           setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
                         }}
@@ -1231,7 +1547,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                         type="button"
                         onClick={() => setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx))}
                         aria-label={`Dismiss ${row.item.name}`}
-                        className="min-w-[34px] min-h-[38px] flex items-center justify-center text-zinc-500 hover:text-red-400"
+                        className="min-w-[32px] min-h-[38px] flex items-center justify-center text-zinc-500 hover:text-red-400"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1316,50 +1632,66 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         </div>
       </section>
 
-      {/* Meal-by-Meal Daily Food Diary */}
-      <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between">
+      {/* High-Contrast Meal-by-Meal Daily Food Diary */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
           <div>
             <h3 className="text-base font-bold text-white">Daily Food Diary</h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Tap any unit or quantity below to recalculate live
+              Tap Edit for full details, or adjust quantity/unit inline
             </p>
           </div>
-          <span className="text-sm font-bold font-mono tabular-nums text-red-400">
+          <span className="px-3 py-1 rounded-xl bg-red-600/15 border border-red-500/40 text-sm font-bold font-mono tabular-nums text-red-300">
             {dayTotals.calories.toLocaleString()} kcal
           </span>
         </div>
 
-        <div className="divide-y divide-white/[0.08]">
+        <div className="space-y-3">
           {MEALS.map((meal) => {
             const entries = dayLogs.filter((e) => e.meal === meal.id);
             const mealKcal = entries.reduce((s, e) => s + e.calories, 0);
+            const mealPro = round1(entries.reduce((s, e) => s + e.protein, 0));
+            const mealCarbs = round1(entries.reduce((s, e) => s + e.carbs, 0));
+            const mealFat = round1(entries.reduce((s, e) => s + e.fat, 0));
+
             return (
-              <div key={meal.id} className="py-4 first:pt-0 last:pb-0">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2.5">
-                    <h4 className="text-sm font-semibold text-white">{meal.label}</h4>
-                    <span className="text-xs font-mono tabular-nums text-zinc-400">
-                      {entries.length} · {mealKcal} kcal
+              <div
+                key={meal.id}
+                className={`bg-[#121216] border border-white/[0.08] border-l-4 ${meal.accentBorder} rounded-3xl p-4 sm:p-5 space-y-3`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meal.dotColor}`} />
+                    <h4 className="text-sm sm:text-base font-bold text-white">{meal.label}</h4>
+                    <span className={`text-[11px] font-mono tabular-nums font-bold px-2.5 py-0.5 rounded-lg border ${meal.badgeClass}`}>
+                      {mealKcal} kcal
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedMeal(meal.id);
-                      setInputMode('search');
-                      window.setTimeout(() => searchInputRef.current?.focus(), 50);
-                    }}
-                    className="text-xs font-semibold text-red-400 hover:text-red-300"
-                  >
-                    + Add
-                  </button>
+
+                  <div className="flex items-center gap-3">
+                    {entries.length > 0 && (
+                      <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-400">
+                        P {mealPro}g · C {mealCarbs}g · F {mealFat}g
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMeal(meal.id);
+                        setInputMode('search');
+                        window.setTimeout(() => searchInputRef.current?.focus(), 50);
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-xl bg-[#18181E] border border-white/10 hover:border-red-500/50 text-xs font-semibold text-zinc-200 hover:text-white"
+                    >
+                      + Add
+                    </button>
+                  </div>
                 </div>
 
                 {entries.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-1">Nothing logged yet.</p>
+                  <p className="text-xs text-zinc-500 py-1">No foods logged for {meal.label} yet.</p>
                 ) : (
-                  <div className="divide-y divide-white/[0.05]">
+                  <div className="space-y-2.5">
                     {entries.map((entry) => {
                       const entryUnits = getAvailableUnitsForFood({
                         unitWeights: entry.unitWeights,
@@ -1368,52 +1700,70 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       return (
                         <div
                           key={entry.id}
-                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                          className="bg-[#18181E] border border-white/[0.07] rounded-2xl p-3 space-y-2.5"
                         >
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-zinc-100">{entry.foodName}</p>
-                            <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-                              {entry.gramsEquivalent.toLocaleString()}g · P {entry.protein}g · C {entry.carbs}g · F {entry.fat}g
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.1"
-                              aria-label={`Quantity for ${entry.foodName}`}
-                              value={entry.quantity}
-                              onChange={(e) =>
-                                handleInlineEditEntry(entry, entry.unit, Number(e.target.value) || 0.1)
-                              }
-                              className="w-18 min-h-[38px] px-2.5 py-1 text-xs font-mono tabular-nums bg-[#18181E] text-white border border-white/10 rounded-xl"
-                            />
-                            <select
-                              aria-label={`Unit for ${entry.foodName}`}
-                              value={entry.unit}
-                              onChange={(e) =>
-                                handleInlineEditEntry(entry, e.target.value as FoodUnit, entry.quantity)
-                              }
-                              className="min-h-[38px] px-2 py-1 text-xs bg-[#18181E] text-white border border-white/10 rounded-xl"
-                            >
-                              {entryUnits.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </select>
-                            <span className="w-18 text-right text-sm font-bold font-mono tabular-nums text-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-white leading-snug break-words">
+                                {entry.foodName}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                                {entry.gramsEquivalent.toLocaleString()}g · P {entry.protein}g · C {entry.carbs}g · F {entry.fat}g
+                              </p>
+                            </div>
+                            <span className={`text-sm font-bold font-mono tabular-nums whitespace-nowrap shrink-0 ${meal.kcalColor}`}>
                               {entry.calories} kcal
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteFoodLog(entry.id)}
-                              aria-label={`Remove ${entry.foodName}`}
-                              className="min-w-[38px] min-h-[38px] flex items-center justify-center text-zinc-500 hover:text-red-400 rounded-xl transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.1"
+                                aria-label={`Quantity for ${entry.foodName}`}
+                                value={entry.quantity}
+                                onChange={(e) =>
+                                  handleInlineEditEntry(entry, entry.unit, Number(e.target.value) || 0.1)
+                                }
+                                className="w-16 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                              />
+                              <select
+                                aria-label={`Unit for ${entry.foodName}`}
+                                value={entry.unit}
+                                onChange={(e) =>
+                                  handleInlineEditEntry(entry, e.target.value as FoodUnit, entry.quantity)
+                                }
+                                className="min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
+                              >
+                                {entryUnits.map((u) => (
+                                  <option key={u} value={u}>
+                                    {u}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditFoodModal(entry)}
+                                aria-label={`Edit ${entry.foodName}`}
+                                className="min-h-[38px] px-2.5 py-1 flex items-center gap-1 text-xs font-semibold text-zinc-300 hover:text-white bg-[#09090B] border border-white/10 hover:border-red-500/50 rounded-xl transition-colors"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteFoodLog(entry.id)}
+                                aria-label={`Remove ${entry.foodName}`}
+                                className="min-w-[38px] min-h-[38px] flex items-center justify-center text-zinc-400 hover:text-red-400 bg-[#09090B] border border-white/10 rounded-xl transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );
@@ -1426,7 +1776,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         </div>
       </section>
 
-      {/* Slide-Up Mobile-App Live Portion & Multi-Unit Sheet */}
+      {/* Slide-Up Mobile-App Live Portion, Size (S/M/L) & Multi-Unit Sheet */}
       <AnimatePresence>
         {activeFood && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -1474,7 +1824,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 <div className="flex items-baseline justify-between gap-2">
                   <div>
                     <motion.p
-                      key={`${liveCalc.calories}-${unit}-${parsedQty}`}
+                      key={`${liveCalc.calories}-${unit}-${parsedQty}-${portionSize}`}
                       initial={{ scale: 0.94 }}
                       animate={{ scale: 1 }}
                       transition={{ duration: 0.14 }}
@@ -1485,12 +1835,12 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       <span className="text-sm font-semibold text-red-400">kcal</span>
                     </motion.p>
                     <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-                      1 {unit} = {getUnitGramWeight(unit, activeFood.unitWeights).toLocaleString()}g · Total:{' '}
+                      1 {portionSize} {unit} = {round1(getUnitGramWeight(unit, activeFood.unitWeights) * sizeMultiplier).toLocaleString()}g · Total:{' '}
                       <strong className="text-zinc-200">{liveCalc.gramsEquivalent.toLocaleString()} g</strong>
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-xl bg-[#09090B] border border-white/10 text-xs font-mono tabular-nums text-zinc-200">
-                    {parsedQty} {unit}
+                    {parsedQty} {unit} · {portionSize}
                   </span>
                 </div>
 
@@ -1522,6 +1872,32 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               </div>
 
+              {/* Small / Medium / Large Portion Size Selector */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-zinc-300">
+                  Size (e.g. Small / Medium / Large dosa or poori)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {SIZE_OPTIONS.map((opt) => {
+                    const active = portionSize === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPortionSize(opt.id)}
+                        className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                          active
+                            ? 'bg-red-600 text-white border-red-500'
+                            : 'bg-[#18181E] text-zinc-300 border-white/10 hover:border-red-500/40'
+                        }`}
+                      >
+                        {opt.label} <span className="opacity-75 font-mono">({opt.multiplier}×)</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label htmlFor="food-unit-select" className="text-xs font-semibold text-zinc-300">
@@ -1535,7 +1911,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   >
                     {availableUnits.map((u) => (
                       <option key={u} value={u}>
-                        {UNIT_LABELS[u]} ({getUnitGramWeight(u, activeFood.unitWeights)}g)
+                        {UNIT_LABELS[u]} ({round1(getUnitGramWeight(u, activeFood.unitWeights) * sizeMultiplier)}g)
                       </option>
                     ))}
                   </select>
@@ -1544,7 +1920,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {availableUnits.map((u) => {
                     const isSelected = u === unit;
-                    const gWeight = getUnitGramWeight(u, activeFood.unitWeights);
+                    const gWeight = round1(getUnitGramWeight(u, activeFood.unitWeights) * sizeMultiplier);
                     return (
                       <motion.button
                         whileTap={{ scale: 0.94 }}
@@ -1650,12 +2026,198 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 className="w-full min-h-[50px] py-3 px-4 text-sm font-bold bg-red-600 text-white rounded-2xl hover:bg-red-500 disabled:opacity-40 transition-colors flex items-center justify-center gap-2"
               >
                 <Plus className="w-4 h-4" />
-                Add {parsedQty} {unit} to {MEALS.find((m) => m.id === selectedMeal)?.label} · {liveCalc.calories} kcal
+                Add {parsedQty} {unit} ({portionSize}) to {MEALS.find((m) => m.id === selectedMeal)?.label} · {liveCalc.calories} kcal
               </motion.button>
             </motion.section>
           </div>
         )}
       </AnimatePresence>
+
+      {/* Edit Logged Food Entry Modal */}
+      {editingEntry && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            onClick={() => setEditingEntry(null)}
+            className="fixed inset-0 bg-black/75"
+            aria-hidden="true"
+          />
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit ${editingEntry.foodName}`}
+            className="relative z-10 w-full sm:max-w-md max-h-[90vh] overflow-y-auto bg-[#121216] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-red-400 font-semibold">
+                  Edit Logged Food
+                </p>
+                <h3 className="text-base font-bold text-white truncate">{editingEntry.foodName}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEntry(null)}
+                aria-label="Close food editor"
+                className="w-9 h-9 rounded-xl bg-[#18181E] border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedFood} className="space-y-3">
+              <div>
+                <label htmlFor="edit-food-meal" className="block text-xs text-zinc-400 mb-1">
+                  Meal Slot
+                </label>
+                <select
+                  id="edit-food-meal"
+                  value={editMeal}
+                  onChange={(e) => setEditMeal(e.target.value as MealType)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#18181E] text-white border border-white/10 rounded-xl"
+                >
+                  {MEALS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="edit-food-qty" className="block text-xs text-zinc-400 mb-1">
+                    Quantity
+                  </label>
+                  <input
+                    id="edit-food-qty"
+                    type="number"
+                    step="any"
+                    min="0.1"
+                    value={editQtyStr}
+                    onChange={(e) => {
+                      setEditQtyStr(e.target.value);
+                      recalculateEditModalFromPortion(editUnit, Number(e.target.value) || 0.1);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-base font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-food-unit" className="block text-xs text-zinc-400 mb-1">
+                    Unit
+                  </label>
+                  <select
+                    id="edit-food-unit"
+                    value={editUnit}
+                    onChange={(e) => {
+                      const nextU = e.target.value as FoodUnit;
+                      setEditUnit(nextU);
+                      recalculateEditModalFromPortion(nextU, Number(editQtyStr) || 1);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  >
+                    {getAvailableUnitsForFood({
+                      unitWeights: editingEntry.unitWeights,
+                      defaultUnit: editingEntry.unit,
+                    }).map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div>
+                  <label htmlFor="edit-food-kcal" className="block text-[11px] text-zinc-400 mb-1">
+                    Calories (kcal)
+                  </label>
+                  <input
+                    id="edit-food-kcal"
+                    type="number"
+                    min="0"
+                    value={editCaloriesStr}
+                    onChange={(e) => setEditCaloriesStr(e.target.value)}
+                    className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-food-pro" className="block text-[11px] text-zinc-400 mb-1">
+                    Protein (g)
+                  </label>
+                  <input
+                    id="edit-food-pro"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editProteinStr}
+                    onChange={(e) => setEditProteinStr(e.target.value)}
+                    className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-food-carb" className="block text-[11px] text-zinc-400 mb-1">
+                    Carbs (g)
+                  </label>
+                  <input
+                    id="edit-food-carb"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editCarbsStr}
+                    onChange={(e) => setEditCarbsStr(e.target.value)}
+                    className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-food-fat" className="block text-[11px] text-zinc-400 mb-1">
+                    Fat (g)
+                  </label>
+                  <input
+                    id="edit-food-fat"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editFatStr}
+                    onChange={(e) => setEditFatStr(e.target.value)}
+                    className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-food-fiber" className="block text-[11px] text-zinc-400 mb-1">
+                    Fiber (g)
+                  </label>
+                  <input
+                    id="edit-food-fiber"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editFiberStr}
+                    onChange={(e) => setEditFiberStr(e.target.value)}
+                    className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold bg-[#18181E] border border-white/10 text-zinc-300 rounded-xl hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] px-4 py-2 text-sm font-bold bg-red-600 text-white rounded-xl hover:bg-red-500"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </div>
   );
 };

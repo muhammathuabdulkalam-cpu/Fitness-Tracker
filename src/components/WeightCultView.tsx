@@ -17,12 +17,14 @@ import {
   FileText,
   FileUp,
   Flame,
+  Pencil,
   Scale,
   Sparkles,
   Target,
   Trash2,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type {
   CultAnalysisResult,
@@ -105,6 +107,17 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const [notesInput, setNotesInput] = useState('');
   const [weightFeedback, setWeightFeedback] = useState<string | null>(null);
   const [weightError, setWeightError] = useState<string | null>(null);
+
+  // Edit Weight History Entry modal state
+  const [editingEntry, setEditingEntry] = useState<WeightEntry | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editWeightKg, setEditWeightKg] = useState('');
+  const [editBodyFat, setEditBodyFat] = useState('');
+  const [editMuscleKg, setEditMuscleKg] = useState('');
+  const [editVisceral, setEditVisceral] = useState('');
+  const [editWaterPct, setEditWaterPct] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Cult Smart Scale AI Upload state (PDF + Image)
   const [reportFileName, setReportFileName] = useState<string | null>(null);
@@ -231,6 +244,53 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
     onAddWeightEntry(entry);
     setNotesInput('');
     setWeightFeedback(`Saved ${entry.weightKg} kg (BMI ${bmiCalc.bmi}) for ${selectedDate}.`);
+  };
+
+  const openEditWeightModal = (entry: WeightEntry) => {
+    setEditingEntry(entry);
+    setEditDate(entry.date);
+    setEditWeightKg(String(entry.weightKg));
+    setEditBodyFat(entry.bodyFatPercent != null ? String(entry.bodyFatPercent) : '');
+    setEditMuscleKg(entry.muscleMassKg != null ? String(entry.muscleMassKg) : '');
+    setEditVisceral(entry.visceralFat != null ? String(entry.visceralFat) : '');
+    setEditWaterPct(entry.bodyWaterPercent != null ? String(entry.bodyWaterPercent) : '');
+    setEditNotes(entry.notes ?? '');
+    setEditError(null);
+  };
+
+  const handleSaveEditedWeight = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry) return;
+    const kg = Number(editWeightKg);
+    if (!Number.isFinite(kg) || kg < 20 || kg > 350) {
+      setEditError('Enter a valid weight between 20 and 350 kg.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate)) {
+      setEditError('Pick a valid date.');
+      return;
+    }
+
+    const bmiCalc = calculateBMI(kg, profile.heightCm);
+    const updated: WeightEntry = {
+      ...editingEntry,
+      id: `weight-${editDate}`,
+      date: editDate,
+      weightKg: round1(kg),
+      bmi: bmiCalc.bmi,
+      bodyFatPercent: editBodyFat.trim() ? round1(Number(editBodyFat)) : undefined,
+      muscleMassKg: editMuscleKg.trim() ? round1(Number(editMuscleKg)) : undefined,
+      visceralFat: editVisceral.trim() ? Number(editVisceral) : undefined,
+      bodyWaterPercent: editWaterPct.trim() ? round1(Number(editWaterPct)) : undefined,
+      notes: editNotes.trim() || undefined,
+    };
+
+    if (editingEntry.date !== editDate) {
+      onDeleteWeightEntry(editingEntry.id);
+    }
+    onAddWeightEntry(updated);
+    setWeightFeedback(`Updated ${updated.weightKg} kg (BMI ${bmiCalc.bmi}) for ${editDate}.`);
+    setEditingEntry(null);
   };
 
   const handleReportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -896,18 +956,187 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                         {w.notes ? ` · ${w.notes}` : ''}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteWeightEntry(w.id)}
-                      aria-label={`Delete weight log for ${w.date}`}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-red-400 rounded-xl shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditWeightModal(w)}
+                        aria-label={`Edit weight log for ${w.date}`}
+                        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-400 hover:text-white rounded-xl"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteWeightEntry(w.id)}
+                        aria-label={`Delete weight log for ${w.date}`}
+                        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-500 hover:text-red-400 rounded-xl"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
+          </section>
+        </div>
+      )}
+
+      {/* Edit Weight Entry Modal */}
+      {editingEntry && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            onClick={() => setEditingEntry(null)}
+            className="fixed inset-0 bg-black/75"
+            aria-hidden="true"
+          />
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit weight entry for ${editingEntry.date}`}
+            className="relative z-10 w-full sm:max-w-md bg-[#121216] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Edit Weight Log</h3>
+              <button
+                type="button"
+                onClick={() => setEditingEntry(null)}
+                aria-label="Close weight editor"
+                className="w-9 h-9 rounded-xl bg-[#18181E] border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedWeight} className="space-y-3" noValidate>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="edit-weight-date" className="block text-xs text-zinc-400 mb-1">
+                    Date
+                  </label>
+                  <input
+                    id="edit-weight-date"
+                    type="date"
+                    required
+                    value={editDate}
+                    onChange={(e) => {
+                      setEditDate(e.target.value);
+                      setEditError(null);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-weight-kg" className="block text-xs text-zinc-400 mb-1">
+                    Weight (kg) *
+                  </label>
+                  <input
+                    id="edit-weight-kg"
+                    type="number"
+                    step="0.1"
+                    min="20"
+                    max="350"
+                    required
+                    value={editWeightKg}
+                    onChange={(e) => {
+                      setEditWeightKg(e.target.value);
+                      setEditError(null);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-base font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="edit-weight-bf" className="block text-xs text-zinc-400 mb-1">
+                    Body Fat %
+                  </label>
+                  <input
+                    id="edit-weight-bf"
+                    type="number"
+                    step="0.1"
+                    value={editBodyFat}
+                    onChange={(e) => setEditBodyFat(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-weight-muscle" className="block text-xs text-zinc-400 mb-1">
+                    Muscle kg
+                  </label>
+                  <input
+                    id="edit-weight-muscle"
+                    type="number"
+                    step="0.1"
+                    value={editMuscleKg}
+                    onChange={(e) => setEditMuscleKg(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-weight-visceral" className="block text-xs text-zinc-400 mb-1">
+                    Visceral Fat
+                  </label>
+                  <input
+                    id="edit-weight-visceral"
+                    type="number"
+                    step="0.1"
+                    value={editVisceral}
+                    onChange={(e) => setEditVisceral(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-weight-water" className="block text-xs text-zinc-400 mb-1">
+                    Body Water %
+                  </label>
+                  <input
+                    id="edit-weight-water"
+                    type="number"
+                    step="0.1"
+                    value={editWaterPct}
+                    onChange={(e) => setEditWaterPct(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-[#18181E] text-white border border-white/10 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-weight-notes" className="block text-xs text-zinc-400 mb-1">
+                  Notes
+                </label>
+                <input
+                  id="edit-weight-notes"
+                  type="text"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-1.5 text-sm bg-[#18181E] text-white border border-white/10 rounded-xl"
+                />
+              </div>
+
+              {editError && (
+                <p role="alert" className="text-xs text-red-400">
+                  {editError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold bg-[#18181E] border border-white/10 text-zinc-300 rounded-xl hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] px-4 py-2 text-sm font-bold bg-red-600 text-white rounded-xl hover:bg-red-500"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}
