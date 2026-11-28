@@ -65,6 +65,12 @@ interface WorkoutTrackerViewProps {
   onAddCustomExercise: (exercise: ExerciseTemplate) => void;
 }
 
+interface DraftSetRow {
+  reps: string;
+  weightKg: string;
+  durationMin: string;
+}
+
 interface WeeklyDayExercise {
   id: string;
   exerciseId: string;
@@ -86,9 +92,12 @@ interface WeeklyDayPlan {
 
 type FixedWeeklyPlan = Record<WeekdayKey, WeeklyDayPlan>;
 
-interface ExerciseHistoryItem {
+interface FlatWorkoutRecord {
   id: string;
   date: string;
+  dayShort: string;
+  exerciseId: string;
+  name: string;
   muscleGroup: string;
   category: ExerciseCategory;
   sets: Array<{ reps: number; weightKg: number; durationMin?: number; completed: boolean }>;
@@ -96,6 +105,7 @@ interface ExerciseHistoryItem {
   maxWeightKg: number;
   volumeKg: number;
   caloriesBurned: number;
+  aiBurnStatus?: 'pending' | 'analyzed';
 }
 
 const WEEKLY_PLAN_STORAGE_KEY = 'afzyfit_fixed_weekly_plan_v2';
@@ -179,6 +189,12 @@ function getWeekdayKeyFromISO(iso: string): WeekdayKey {
   return map[dt.getDay()] ?? 'mon';
 }
 
+function getDayShortName(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
+  return dt.toLocaleDateString('en-US', { weekday: 'short' });
+}
+
 function getMondayWeekDates(anchorISO: string): Array<{ iso: string; short: string; dayNum: number }> {
   const [y, m, d] = anchorISO.split('-').map(Number);
   const anchor = new Date(y || 2026, (m || 1) - 1, d || 1);
@@ -255,7 +271,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const workoutsByDateRef = useRef(workoutsByDate);
   workoutsByDateRef.current = workoutsByDate;
 
-  // Top Mode: Turn ON Day Split OR Weekly Split cleanly
+  // Top Switch: Day Split OR Weekly Split
   const [splitTab, setSplitTab] = useState<'day' | 'weekly'>(() => {
     try {
       const saved = localStorage.getItem(ACTIVE_MODE_STORAGE_KEY);
@@ -274,7 +290,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     }
   }, [splitTab]);
 
-  // --- DAY SPLIT STICKY MULTI-MUSCLE SELECTION (persists per date!) ---
+  // --- DAY SPLIT STICKY MULTI-MUSCLE SELECTION ---
   const [dayMusclesByDate, setDayMusclesByDate] = useState<Record<string, CanonicalMuscleKey[]>>(() => {
     try {
       const saved = localStorage.getItem(DAY_MUSCLES_STORAGE_KEY);
@@ -293,7 +309,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     }
   }, [dayMusclesByDate]);
 
-  // Selected muscles for `selectedDate` (derived from saved day muscles OR already logged muscles on that date)
   const selectedDayMuscles = useMemo<CanonicalMuscleKey[]>(() => {
     const saved = dayMusclesByDate[selectedDate];
     if (saved) return saved;
@@ -314,16 +329,17 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     });
   };
 
-  // Day Split Workout Picker / Manual / AI Find state (NO jumping back to muscle screen after adding!)
+  // --- PER-SET INLINE ENTRY BUILDER ---
   const [workoutSourceTab, setWorkoutSourceTab] = useState<'pick' | 'manual' | 'ai'>('pick');
   const [pickerSearch, setPickerSearch] = useState('');
   const [inlineDraftId, setInlineDraftId] = useState<string | null>(null);
-  const [draftSetsStr, setDraftSetsStr] = useState('3');
-  const [draftRepsStr, setDraftRepsStr] = useState('10');
-  const [draftWeightStr, setDraftWeightStr] = useState('25');
-  const [draftDurationStr, setDraftDurationStr] = useState('20');
+  const [draftSets, setDraftSets] = useState<DraftSetRow[]>([
+    { reps: '10', weightKg: '25', durationMin: '20' },
+    { reps: '10', weightKg: '25', durationMin: '20' },
+    { reps: '10', weightKg: '25', durationMin: '20' },
+  ]);
 
-  // Manual entry inside Day Split
+  // Manual entry inside Day Split (with per-set inputs too!)
   const [manualExName, setManualExName] = useState('');
   const [manualMuscleKey, setManualMuscleKey] = useState<CanonicalMuscleKey>('chest');
   const [manualCategory, setManualCategory] = useState<ExerciseCategory>('strength');
@@ -369,8 +385,9 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const [weeklyPickerMuscle, setWeeklyPickerMuscle] = useState<CanonicalMuscleKey>('chest');
   const [weeklyCustomName, setWeeklyCustomName] = useState('');
 
-  // --- UNIFIED RECORDS VIEWER (Collapsed Cards + Dropdown + Delete + Day/Week/Month) ---
-  const [recordsTab, setRecordsTab] = useState<'day' | 'week' | 'month'>('day');
+  // --- UNIFIED RECORDS VIEWER (Table | Day Cards | Week Chart | Month Calendar) ---
+  const [recordsTab, setRecordsTab] = useState<'table' | 'day' | 'week' | 'month'>('table');
+  const [tableDateFilter, setTableDateFilter] = useState<'all' | 'selected'>('all');
   const [inspectedRecordDate, setInspectedRecordDate] = useState<string>(selectedDate);
   const [expandedExerciseIds, setExpandedExerciseIds] = useState<Record<string, boolean>>({});
   const [confirmClearDay, setConfirmClearDay] = useState(false);
@@ -392,7 +409,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     setExpandedExerciseIds((prev) => ({ ...prev, [exId]: !prev[exId] }));
   };
 
-  // --- PREVIOUS RECORDS MODAL ---
+  // --- PREVIOUS RECORDS DIALOG ---
   const historyDialogRef = useRef<HTMLDialogElement | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{
     name: string;
@@ -437,44 +454,65 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     [activeWorkout.exercises]
   );
 
-  // Look up ALL previous logged records for any given exercise across workoutsByDate
-  const getPreviousRecordsForExercise = useCallback(
-    (name: string, exerciseId?: string): ExerciseHistoryItem[] => {
-      const targetKey = normalizeExerciseKey(name);
-      const rows: ExerciseHistoryItem[] = [];
-      const sortedDates = Object.keys(workoutsByDate).sort((a, b) => b.localeCompare(a));
-
-      for (const date of sortedDates) {
-        const log = workoutsByDate[date];
-        if (!log?.exercises) continue;
-        for (const ex of log.exercises) {
-          const sameId = Boolean(exerciseId && ex.exerciseId === exerciseId);
-          const sameName = targetKey.length > 0 && normalizeExerciseKey(ex.name) === targetKey;
-          if (!sameId && !sameName) continue;
-
-          const stats = calculateExerciseCalories(ex, profile.currentWeightKg);
-          const maxWeightKg = ex.sets.reduce((mx, s) => Math.max(mx, Number(s.weightKg) || 0), 0);
-          rows.push({
-            id: ex.id,
-            date,
-            muscleGroup: ex.muscleGroup,
-            category: ex.category,
-            sets: ex.sets.map((s) => ({
-              reps: s.reps,
-              weightKg: s.weightKg,
-              durationMin: s.durationMin,
-              completed: s.completed,
-            })),
-            totalReps: stats.totalReps || ex.sets.reduce((acc, s) => acc + (s.reps || 0), 0),
-            maxWeightKg,
-            volumeKg: stats.volumeKg,
-            caloriesBurned: stats.caloriesBurned,
-          });
-        }
+  // Build flattened records sorted newest date first across ALL dates
+  const allFlatRecords = useMemo<FlatWorkoutRecord[]>(() => {
+    const out: FlatWorkoutRecord[] = [];
+    const sortedDates = Object.keys(workoutsByDate).sort((a, b) => b.localeCompare(a));
+    for (const date of sortedDates) {
+      const log = workoutsByDate[date];
+      if (!log?.exercises?.length) continue;
+      const dayShort = getDayShortName(date);
+      for (const ex of log.exercises) {
+        const stats = calculateExerciseCalories(ex, profile.currentWeightKg);
+        const maxWeightKg = ex.sets.reduce((mx, s) => Math.max(mx, Number(s.weightKg) || 0), 0);
+        out.push({
+          id: ex.id,
+          date,
+          dayShort,
+          exerciseId: ex.exerciseId,
+          name: ex.name,
+          muscleGroup: ex.muscleGroup,
+          category: ex.category,
+          sets: ex.sets.map((s) => ({
+            reps: s.reps,
+            weightKg: s.weightKg,
+            durationMin: s.durationMin,
+            completed: s.completed,
+          })),
+          totalReps: stats.totalReps || ex.sets.reduce((acc, s) => acc + (s.reps || 0), 0),
+          maxWeightKg,
+          volumeKg: stats.volumeKg,
+          caloriesBurned: stats.caloriesBurned,
+          aiBurnStatus: ex.aiBurnStatus,
+        });
       }
-      return rows;
+    }
+    return out;
+  }, [workoutsByDate, profile.currentWeightKg]);
+
+  const displayedTableRecords = useMemo(() => {
+    if (tableDateFilter === 'selected') {
+      return allFlatRecords.filter((r) => r.date === inspectedRecordDate);
+    }
+    return allFlatRecords;
+  }, [allFlatRecords, tableDateFilter, inspectedRecordDate]);
+
+  const tableMaxSetColumns = useMemo(() => {
+    if (displayedTableRecords.length === 0) return 3;
+    return Math.max(3, ...displayedTableRecords.map((r) => r.sets.length));
+  }, [displayedTableRecords]);
+
+  // Previous records for a specific workout
+  const getPreviousRecordsForExercise = useCallback(
+    (name: string, exerciseId?: string): FlatWorkoutRecord[] => {
+      const targetKey = normalizeExerciseKey(name);
+      return allFlatRecords.filter(
+        (r) =>
+          (exerciseId && r.exerciseId === exerciseId) ||
+          (targetKey.length > 0 && normalizeExerciseKey(r.name) === targetKey)
+      );
     },
-    [workoutsByDate, profile.currentWeightKg]
+    [allFlatRecords]
   );
 
   const openExerciseHistory = (params: {
@@ -496,6 +534,11 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     if (!historyTarget) return [];
     return getPreviousRecordsForExercise(historyTarget.name, historyTarget.exerciseId);
   }, [historyTarget, getPreviousRecordsForExercise]);
+
+  const modalMaxSetColumns = useMemo(() => {
+    if (modalHistoryRecords.length === 0) return 3;
+    return Math.max(3, ...modalHistoryRecords.map((r) => r.sets.length));
+  }, [modalHistoryRecords]);
 
   const inspectedWorkout: DailyWorkoutLog = useMemo(
     () =>
@@ -521,7 +564,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     return map;
   }, [workoutsByDate, selectedDate, inspectedRecordDate]);
 
-  // Automatic AI Burn Verification Pipeline (strictly runs before Dashboard Burned Calories updates)
+  // Automatic AI Burn Verification Pipeline (runs strictly before Dashboard Burned Calories updates)
   const runAIBurnAnalysis = useCallback(
     async (explicitDate?: string, explicitExercises?: WorkoutExerciseLog[]) => {
       const targetDate = explicitDate || inspectedRecordDate || selectedDateRef.current;
@@ -631,7 +674,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [pendingCompletedForInspected, runAIBurnAnalysis]);
 
-  // Workouts filtered across ALL currently selected muscles (supports 2+ muscles seamlessly!)
   const exercisesForSelectedMuscles = useMemo(() => {
     if (selectedDayMuscles.length === 0) return [];
     const q = pickerSearch.trim().toLowerCase();
@@ -659,19 +701,42 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     }
     const prev = getPreviousRecordsForExercise(tmpl.name, tmpl.id)[0];
     setInlineDraftId(tmpl.id);
-    setDraftSetsStr(String(prev ? Math.max(1, prev.sets.length) : tmpl.defaultSets));
-    setDraftRepsStr(String(prev?.sets[0]?.reps || tmpl.defaultReps));
-    setDraftWeightStr(String(prev ? prev.maxWeightKg : tmpl.defaultWeightKg));
-    setDraftDurationStr(String(prev?.sets[0]?.durationMin || tmpl.defaultDurationMin || 20));
+    if (prev && prev.sets.length > 0) {
+      setDraftSets(
+        prev.sets.map((s) => ({
+          reps: String(s.reps || tmpl.defaultReps || 10),
+          weightKg: String(s.weightKg ?? tmpl.defaultWeightKg ?? 0),
+          durationMin: String(s.durationMin ?? tmpl.defaultDurationMin ?? 20),
+        }))
+      );
+    } else {
+      setDraftSets(
+        Array.from({ length: Math.max(1, tmpl.defaultSets) }, () => ({
+          reps: String(tmpl.defaultReps || 10),
+          weightKg: String(tmpl.defaultWeightKg ?? 0),
+          durationMin: String(tmpl.defaultDurationMin ?? 20),
+        }))
+      );
+    }
   };
 
-  const logTemplateWithDraftValues = (tmpl: ExerciseTemplate) => {
-    const isCardio = tmpl.category === 'cardio' || tmpl.category === 'hiit';
-    const setsCount = Math.max(1, Math.min(20, Math.round(Number(draftSetsStr) || (isCardio ? 1 : 3))));
-    const repsCount = Math.max(1, Math.min(500, Math.round(Number(draftRepsStr) || 10)));
-    const weightVal = Math.max(0, Math.min(1000, Number(draftWeightStr) || 0));
-    const durVal = Math.max(1, Math.min(300, Number(draftDurationStr) || 20));
+  const handleUpdateDraftSet = (idx: number, patch: Partial<DraftSetRow>) => {
+    setDraftSets((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+  };
 
+  const handleAddDraftSetRow = () => {
+    setDraftSets((prev) => {
+      const last = prev[prev.length - 1] ?? { reps: '10', weightKg: '25', durationMin: '20' };
+      return [...prev.slice(0, 14), { ...last }];
+    });
+  };
+
+  const handleRemoveDraftSetRow = (idx: number) => {
+    setDraftSets((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  };
+
+  const logTemplateWithDraftSets = (tmpl: ExerciseTemplate) => {
+    const isCardio = tmpl.category === 'cardio' || tmpl.category === 'hiit';
     const newLog: WorkoutExerciseLog = {
       id: `wk-ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       exerciseId: tmpl.id,
@@ -680,11 +745,11 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       category: tmpl.category,
       met: tmpl.met,
       imageUrl: getExerciseImageUrl(tmpl),
-      sets: Array.from({ length: setsCount }, (_, idx) => ({
+      sets: draftSets.map((ds, idx) => ({
         id: `set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 4)}`,
-        reps: isCardio ? 1 : repsCount,
-        weightKg: isCardio ? 0 : weightVal,
-        durationMin: isCardio ? durVal : undefined,
+        reps: isCardio ? 1 : Math.max(1, Math.min(500, Math.round(Number(ds.reps) || 10))),
+        weightKg: isCardio ? 0 : Math.max(0, Math.min(1000, Number(ds.weightKg) || 0)),
+        durationMin: isCardio ? Math.max(1, Math.min(300, Number(ds.durationMin) || 20)) : undefined,
         completed: true,
       })),
       aiBurnStatus: 'pending',
@@ -698,10 +763,8 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       notes: activeWorkout.notes,
     });
 
-    // Keep selected muscles active so user can immediately add more exercises from those muscles!
-    setStatusNotice(`Logged ${tmpl.name} — AI analyzing burned kcal...`);
+    setStatusNotice(`Logged ${tmpl.name} (${draftSets.length} sets) — AI analyzing kcal...`);
     setInlineDraftId(null);
-    setRecordsTab('day');
     setInspectedRecordDate(selectedDate);
   };
 
@@ -710,10 +773,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     const trimmed = manualExName.trim();
     if (!trimmed) return;
     const isCardio = manualCategory === 'cardio' || manualCategory === 'hiit';
-    const setsCount = Math.max(1, Math.min(20, Math.round(Number(draftSetsStr) || (isCardio ? 1 : 3))));
-    const repsCount = Math.max(1, Math.min(500, Math.round(Number(draftRepsStr) || 10)));
-    const weightVal = Math.max(0, Math.min(1000, Number(draftWeightStr) || 0));
-    const durVal = Math.max(1, Math.min(300, Number(draftDurationStr) || 20));
+    const first = draftSets[0] ?? { reps: '10', weightKg: '25', durationMin: '20' };
 
     const customTmpl: ExerciseTemplate = {
       id: `custom-ex-${Date.now()}`,
@@ -721,10 +781,10 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       muscleGroup: MUSCLE_THEMES[manualMuscleKey].shortLabel,
       category: manualCategory,
       met: isCardio ? 8.0 : 5.5,
-      defaultSets: setsCount,
-      defaultReps: repsCount,
-      defaultWeightKg: isCardio ? 0 : weightVal,
-      defaultDurationMin: isCardio ? durVal : undefined,
+      defaultSets: draftSets.length,
+      defaultReps: isCardio ? 1 : Math.max(1, Number(first.reps) || 10),
+      defaultWeightKg: isCardio ? 0 : Math.max(0, Number(first.weightKg) || 0),
+      defaultDurationMin: isCardio ? Math.max(1, Number(first.durationMin) || 20) : undefined,
     };
     onAddCustomExercise(customTmpl);
     if (!selectedDayMuscles.includes(manualMuscleKey)) {
@@ -733,7 +793,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
         [selectedDate]: [...selectedDayMuscles, manualMuscleKey],
       }));
     }
-    logTemplateWithDraftValues(customTmpl);
+    logTemplateWithDraftSets(customTmpl);
     setManualExName('');
   };
 
@@ -792,7 +852,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     }
   };
 
-  // Weekly Split: Log fixed weekday plan directly into selectedDate records
+  // Weekly Split: Log fixed weekday plan into selectedDate
   const handleLoadFixedDayPlan = (dayKey: WeekdayKey) => {
     const plan = weeklyPlan[dayKey];
     const dayLabel = WEEKDAYS.find((w) => w.key === dayKey)?.label ?? dayKey;
@@ -825,9 +885,8 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       exercises: nextExercises,
       notes: activeWorkout.notes,
     });
-    setRecordsTab('day');
     setInspectedRecordDate(selectedDate);
-    setStatusNotice(`Logged ${dayLabel} Split into ${selectedDate} — AI analyzing burned kcal...`);
+    setStatusNotice(`Logged ${dayLabel} Split into ${selectedDate} — AI analyzing kcal...`);
   };
 
   const activeWeeklyDayPlan = weeklyPlan[editingWeekday];
@@ -927,7 +986,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     });
   };
 
-  // Record mutations for inspectedRecordDate (or any date from history modal)
+  // Record mutations
   const handleSetChangeForDate = (
     targetDate: string,
     exId: string,
@@ -1017,7 +1076,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     setStatusNotice(`Cleared all workout records for ${targetDate}.`);
   };
 
-  // --- WEEKLY & MONTHLY RECORDS AGGREGATIONS ---
+  // --- WEEKLY & MONTHLY RECORDS ---
   const weeklyChartAndRows = useMemo(() => {
     const dates = getMondayWeekDates(inspectedRecordDate);
     let weekSets = 0;
@@ -1132,89 +1191,133 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     [inspectedWorkout.exercises, profile.currentWeightKg]
   );
 
-  // Reusable inline entry editor block for any template (works inside Pick list & AI Find)
-  const renderInlineEntryControls = (tmpl: ExerciseTemplate, onDone: () => void) => {
-    const isCardio = tmpl.category === 'cardio' || tmpl.category === 'hiit';
+  // Reusable Per-Set Rows Editor (Enter different weight/reps FOR EACH SET!)
+  const renderPerSetBuilder = (
+    name: string,
+    category: ExerciseCategory,
+    onSave?: () => void,
+    saveLabel = 'Save Sets',
+    prevLookup?: { id?: string; muscleGroup: string }
+  ) => {
+    const isCardio = category === 'cardio' || category === 'hiit';
     return (
-      <div className="pt-2 mt-2 border-t border-white/[0.08] space-y-2">
+      <div className="pt-2 mt-2 border-t border-white/[0.08] space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-semibold text-zinc-400">
-            {isCardio ? 'Rounds · Minutes' : 'Sets · Reps · Weight (kg)'}
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              openExerciseHistory({
-                name: tmpl.name,
-                muscleGroup: tmpl.muscleGroup,
-                category: tmpl.category,
-                exerciseId: tmpl.id,
-                allowCopyToDraft: true,
-              })
-            }
-            className="h-6 px-2 text-[10px] font-bold bg-[#09090B] border border-red-500/40 text-red-300 rounded-md flex items-center gap-1"
-          >
-            <History className="w-2.5 h-2.5" />
-            Prev Records
-          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold text-zinc-400">
+              Sets ({draftSets.length})
+            </span>
+            <button
+              type="button"
+              onClick={handleAddDraftSetRow}
+              className="h-6 px-2 text-[10px] font-bold bg-[#09090B] border border-white/15 text-white hover:border-red-500/50 rounded-md"
+            >
+              + Set
+            </button>
+          </div>
+          {prevLookup && (
+            <button
+              type="button"
+              onClick={() =>
+                openExerciseHistory({
+                  name,
+                  muscleGroup: prevLookup.muscleGroup,
+                  category,
+                  exerciseId: prevLookup.id,
+                  allowCopyToDraft: true,
+                })
+              }
+              className="h-6 px-2 text-[10px] font-bold bg-[#09090B] border border-red-500/40 text-red-300 rounded-md flex items-center gap-1"
+            >
+              <History className="w-2.5 h-2.5" />
+              Prev Records
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <input
-            type="number"
-            min="1"
-            max="20"
-            aria-label={`${tmpl.name} sets`}
-            value={draftSetsStr}
-            onChange={(e) => setDraftSetsStr(e.target.value)}
-            className="w-14 h-8 px-1.5 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
-          />
-          {isCardio ? (
-            <input
-              type="number"
-              min="1"
-              max="240"
-              aria-label={`${tmpl.name} minutes`}
-              value={draftDurationStr}
-              onChange={(e) => setDraftDurationStr(e.target.value)}
-              className="flex-1 h-8 px-2 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
-            />
-          ) : (
-            <>
-              <span className="text-[10px] text-zinc-500">×</span>
-              <input
-                type="number"
-                min="1"
-                max="500"
-                aria-label={`${tmpl.name} reps`}
-                value={draftRepsStr}
-                onChange={(e) => setDraftRepsStr(e.target.value)}
-                className="w-14 h-8 px-1.5 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
-              />
-              <span className="text-[10px] text-zinc-500">@</span>
-              <input
-                type="number"
-                min="0"
-                step="2.5"
-                aria-label={`${tmpl.name} weight kg`}
-                value={draftWeightStr}
-                onChange={(e) => setDraftWeightStr(e.target.value)}
-                className="flex-1 min-w-[54px] h-8 px-1.5 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
-              />
-              <span className="text-[10px] text-zinc-400">kg</span>
-            </>
-          )}
+        <div className="space-y-1">
+          <div className="grid grid-cols-12 gap-1.5 px-1 text-[9.5px] font-semibold text-zinc-500">
+            <span className="col-span-2">Set</span>
+            {isCardio ? (
+              <span className="col-span-8">Minutes</span>
+            ) : (
+              <>
+                <span className="col-span-5 text-center">Weight (kg)</span>
+                <span className="col-span-3 text-center">Reps</span>
+              </>
+            )}
+            <span className="col-span-2 text-right" />
+          </div>
+
+          {draftSets.map((ds, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+              <span className="col-span-2 font-mono text-[10.5px] font-bold text-zinc-300 pl-1">
+                #{idx + 1}
+              </span>
+              {isCardio ? (
+                <div className="col-span-8">
+                  <input
+                    type="number"
+                    min="1"
+                    max="300"
+                    aria-label={`${name} set ${idx + 1} minutes`}
+                    value={ds.durationMin}
+                    onChange={(e) => handleUpdateDraftSet(idx, { durationMin: e.target.value })}
+                    className="w-full h-8 px-2 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="col-span-5">
+                    <input
+                      type="number"
+                      min="0"
+                      step="2.5"
+                      aria-label={`${name} set ${idx + 1} weight kg`}
+                      value={ds.weightKg}
+                      onChange={(e) => handleUpdateDraftSet(idx, { weightKg: e.target.value })}
+                      className="w-full h-8 px-1.5 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      min="1"
+                      max="500"
+                      aria-label={`${name} set ${idx + 1} reps`}
+                      value={ds.reps}
+                      onChange={(e) => handleUpdateDraftSet(idx, { reps: e.target.value })}
+                      className="w-full h-8 px-1.5 text-base sm:text-xs font-mono font-bold text-center bg-[#09090B] text-white border border-white/15 rounded-lg"
+                    />
+                  </div>
+                </>
+              )}
+              <div className="col-span-2 flex justify-end">
+                {draftSets.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveDraftSetRow(idx)}
+                    aria-label={`Remove set ${idx + 1}`}
+                    className="h-7 w-7 flex items-center justify-center text-zinc-500 hover:text-red-400"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {onSave && (
           <button
             type="button"
-            onClick={() => {
-              logTemplateWithDraftValues(tmpl);
-              onDone();
-            }}
-            className="h-8 px-3 text-[11px] font-bold bg-red-600 hover:bg-red-500 text-white rounded-lg shrink-0"
+            onClick={onSave}
+            className="w-full h-8 px-3 text-[11px] font-bold bg-red-600 hover:bg-red-500 text-white rounded-lg flex items-center justify-center gap-1"
           >
-            Save
+            <Plus className="w-3.5 h-3.5" />
+            {saveLabel}
           </button>
-        </div>
+        )}
       </div>
     );
   };
@@ -1258,7 +1361,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </div>
         </div>
 
-        {/* Compact 3 Metrics */}
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-[#18181E] border border-red-500/25 rounded-xl px-2.5 py-1.5">
             <p className="text-[10px] text-zinc-400">Burn (AI)</p>
@@ -1280,7 +1382,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </div>
         </div>
 
-        {/* Top Switch: Turn On Either Day Split OR Weekly Split */}
         <div
           className="grid grid-cols-2 gap-1 p-1 bg-[#18181E] border border-white/[0.08] rounded-xl"
           role="tablist"
@@ -1312,7 +1413,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </button>
         </div>
 
-        {/* AI Burn Gate Status */}
         {completedExercisesCount > 0 && (
           <div
             role="status"
@@ -1361,11 +1461,10 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       </section>
 
       {/* ================================================================= */}
-      {/* MODE 1: DAY SPLIT (Sticky Multi-Muscle Selector + Direct Log)     */}
+      {/* MODE 1: DAY SPLIT (Sticky Multi-Muscle + Per-Set Value Entry)     */}
       {/* ================================================================= */}
       {splitTab === 'day' && (
         <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-3 sm:p-4 space-y-3">
-          {/* 1. Sticky Multi-Muscle Selector for Selected Date */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-bold text-white">
@@ -1375,9 +1474,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
               {selectedDayMuscles.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setDayMusclesByDate((prev) => ({ ...prev, [selectedDate]: [] }))
-                  }
+                  onClick={() => setDayMusclesByDate((prev) => ({ ...prev, [selectedDate]: [] }))}
                   className="text-[10px] text-zinc-400 hover:text-white"
                 >
                   Change
@@ -1410,11 +1507,10 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
             </div>
           </div>
 
-          {/* 2. Selected Muscle(s) Workouts List + Manual + AI Find */}
           {selectedDayMuscles.length === 0 ? (
             <div className="p-4 rounded-xl bg-[#18181E]/70 border border-dashed border-white/10 text-center text-[11px] text-zinc-400">
               Tap one or more muscles above (for example <strong className="text-white">Chest</strong> +{' '}
-              <strong className="text-white">Arms</strong>) to see their workouts and enter sets, reps &amp; weight.
+              <strong className="text-white">Arms</strong>) to select workouts and enter values per set.
             </div>
           ) : (
             <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
@@ -1448,7 +1544,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                 </div>
               </div>
 
-              {/* 2A. Selected Muscle Workouts (Click Add to expand inline Sets/Reps/Weight right in place) */}
               {workoutSourceTab === 'pick' && (
                 <div className="space-y-2">
                   <search>
@@ -1468,7 +1563,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                     </div>
                   </search>
 
-                  <div className="space-y-1.5 max-h-80 overflow-y-auto pr-0.5">
+                  <div className="space-y-1.5 max-h-96 overflow-y-auto pr-0.5">
                     {exercisesForSelectedMuscles.map((ex) => {
                       const theme = getMuscleTheme(ex.muscleGroup, ex.category);
                       const lastRec = getPreviousRecordsForExercise(ex.name, ex.id)[0];
@@ -1501,7 +1596,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                                 <p className="text-[10px] font-mono text-zinc-400 truncate">
                                   {theme.shortLabel} ·{' '}
                                   {lastRec
-                                    ? `Prev: ${lastRec.maxWeightKg}kg × ${lastRec.sets[0]?.reps || 10}`
+                                    ? `Prev: ${lastRec.maxWeightKg}kg · ${lastRec.totalReps}r`
                                     : ex.category === 'cardio' || ex.category === 'hiit'
                                     ? `${ex.defaultDurationMin ?? 20}m`
                                     : `${ex.defaultSets}×${ex.defaultReps} · ${ex.defaultWeightKg}kg`}
@@ -1542,7 +1637,14 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                             </div>
                           </div>
 
-                          {isOpen && renderInlineEntryControls(ex, () => {})}
+                          {isOpen &&
+                            renderPerSetBuilder(
+                              ex.name,
+                              ex.category,
+                              () => logTemplateWithDraftSets(ex),
+                              `Save ${draftSets.length} Set${draftSets.length === 1 ? '' : 's'} to ${selectedDate}`,
+                              { id: ex.id, muscleGroup: ex.muscleGroup }
+                            )}
                         </article>
                       );
                     })}
@@ -1550,7 +1652,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                 </div>
               )}
 
-              {/* 2B. Direct Manual Workout Entry */}
               {workoutSourceTab === 'manual' && (
                 <form onSubmit={handleManualAddAndLog} className="p-2.5 bg-[#18181E] border border-white/10 rounded-xl space-y-2">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
@@ -1590,63 +1691,17 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min="1"
-                      aria-label="Manual sets"
-                      value={draftSetsStr}
-                      onChange={(e) => setDraftSetsStr(e.target.value)}
-                      placeholder="Sets"
-                      className="w-14 h-8 px-1.5 text-base sm:text-xs font-mono text-center bg-[#09090B] text-white border border-white/10 rounded-lg"
-                    />
-                    {manualCategory === 'cardio' || manualCategory === 'hiit' ? (
-                      <input
-                        type="number"
-                        min="1"
-                        aria-label="Manual minutes"
-                        value={draftDurationStr}
-                        onChange={(e) => setDraftDurationStr(e.target.value)}
-                        placeholder="Min"
-                        className="flex-1 h-8 px-2 text-base sm:text-xs font-mono text-center bg-[#09090B] text-white border border-white/10 rounded-lg"
-                      />
-                    ) : (
-                      <>
-                        <span className="text-[10px] text-zinc-500">×</span>
-                        <input
-                          type="number"
-                          min="1"
-                          aria-label="Manual reps"
-                          value={draftRepsStr}
-                          onChange={(e) => setDraftRepsStr(e.target.value)}
-                          placeholder="Reps"
-                          className="w-14 h-8 px-1.5 text-base sm:text-xs font-mono text-center bg-[#09090B] text-white border border-white/10 rounded-lg"
-                        />
-                        <span className="text-[10px] text-zinc-500">@</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="2.5"
-                          aria-label="Manual weight kg"
-                          value={draftWeightStr}
-                          onChange={(e) => setDraftWeightStr(e.target.value)}
-                          placeholder="kg"
-                          className="flex-1 h-8 px-1.5 text-base sm:text-xs font-mono text-center bg-[#09090B] text-white border border-white/10 rounded-lg"
-                        />
-                        <span className="text-[10px] text-zinc-400">kg</span>
-                      </>
-                    )}
-                    <button
-                      type="submit"
-                      className="h-8 px-3 text-[11px] font-bold bg-red-600 hover:bg-red-500 text-white rounded-lg shrink-0"
-                    >
-                      + Log
-                    </button>
-                  </div>
+                  {renderPerSetBuilder(manualExName || 'Manual Workout', manualCategory)}
+
+                  <button
+                    type="submit"
+                    className="w-full h-8 px-3 text-[11px] font-bold bg-red-600 hover:bg-red-500 text-white rounded-lg"
+                  >
+                    + Log Manual Workout ({draftSets.length} sets)
+                  </button>
                 </form>
               )}
 
-              {/* 2C. AI Search Any Exercise */}
               {workoutSourceTab === 'ai' && (
                 <div className="p-2.5 bg-[#18181E] border border-white/10 rounded-xl space-y-2">
                   <search>
@@ -1675,7 +1730,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                   </search>
                   {aiError && <p role="alert" className="text-[11px] text-red-300">{aiError}</p>}
                   {aiResults.length > 0 && (
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
                       {aiResults.map((ex) => {
                         const isOpen = inlineDraftId === ex.id;
                         return (
@@ -1700,7 +1755,14 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                                 {isOpen ? 'Close' : '+ Enter'}
                               </button>
                             </div>
-                            {isOpen && renderInlineEntryControls(ex, () => {})}
+                            {isOpen &&
+                              renderPerSetBuilder(
+                                ex.name,
+                                ex.category,
+                                () => logTemplateWithDraftSets(ex),
+                                `Save ${draftSets.length} Set${draftSets.length === 1 ? '' : 's'} to ${selectedDate}`,
+                                { id: ex.id, muscleGroup: ex.muscleGroup }
+                              )}
                           </article>
                         );
                       })}
@@ -1966,26 +2028,30 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
 
       {/* ================================================================= */}
       {/* SINGLE UNIFIED WORKOUT RECORDS VIEWER (COMMON TO BOTH MODES!)      */}
-      {/* Collapsed Compact Workout Cards by Default -> Expand on Dropdown  */}
+      {/* Records Table (Striped Date/Day/Sets/Reps/Weight) + Day Cards +   */}
+      {/* Week Chart + Month Calendar                                       */}
       {/* ================================================================= */}
       <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
           <div>
-            <h3 className="text-xs sm:text-sm font-bold text-white">Workout Records &amp; Calendar</h3>
+            <h3 id="records-table-heading" className="text-xs sm:text-sm font-bold text-white">
+              Workout Records
+            </h3>
             <p className="text-[10px] text-zinc-400">
-              Tap dropdown to expand sets · Tap trash to delete · Switch Day / Week / Month
+              All logged workouts across Day &amp; Weekly Splits
             </p>
           </div>
 
           <div
-            className="flex items-center gap-1 p-0.5 bg-[#18181E] border border-white/10 rounded-xl"
+            className="flex flex-wrap items-center gap-1 p-0.5 bg-[#18181E] border border-white/10 rounded-xl"
             role="tablist"
-            aria-label="Records period view"
+            aria-label="Records view mode"
           >
             {[
-              { id: 'day' as const, label: 'Day Log' },
+              { id: 'table' as const, label: 'Table' },
+              { id: 'day' as const, label: 'Day Cards' },
               { id: 'week' as const, label: 'Week Chart' },
-              { id: 'month' as const, label: 'Month Calendar' },
+              { id: 'month' as const, label: 'Calendar' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -2003,7 +2069,166 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </div>
         </div>
 
-        {/* ---- VIEW A: COLLAPSIBLE DAY RECORDS ---- */}
+        {/* ---- VIEW 1: STRIPED DATA TABLE (Screenshot 3 Layout in Dark-Red Theme) ---- */}
+        {recordsTab === 'table' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTableDateFilter('all')}
+                  className={`h-6 px-2 text-[10px] font-bold rounded-md border ${
+                    tableDateFilter === 'all'
+                      ? 'bg-red-600 text-white border-red-500'
+                      : 'bg-[#18181E] text-zinc-400 border-white/10'
+                  }`}
+                >
+                  All Dates ({allFlatRecords.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTableDateFilter('selected')}
+                  className={`h-6 px-2 text-[10px] font-bold rounded-md border ${
+                    tableDateFilter === 'selected'
+                      ? 'bg-red-600 text-white border-red-500'
+                      : 'bg-[#18181E] text-zinc-400 border-white/10'
+                  }`}
+                >
+                  {inspectedRecordDate}
+                </button>
+              </div>
+              <span className="text-[10px] font-mono text-zinc-400">Scroll → for all sets</span>
+            </div>
+
+            {displayedTableRecords.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#18181E]/60 border border-dashed border-white/10 text-center text-[11px] text-zinc-400">
+                No workout records yet. Add sets above and they will appear here automatically.
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="records-table-heading"
+                className="overflow-auto max-w-full max-h-[380px] rounded-xl border border-white/10 bg-[#131317]"
+              >
+                <table className="w-full text-left border-separate border-spacing-0 text-[11px]">
+                  <caption className="sr-only">
+                    Date-wise workout records table with day, muscle, workout, per-set weight and reps, total reps, and calories burned
+                  </caption>
+                  <thead className="sticky top-0 z-20 bg-[#09090B] text-white">
+                    <tr>
+                      <th scope="col" className="sticky left-0 z-30 bg-[#09090B] px-2.5 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Date
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Day
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Muscle
+                      </th>
+                      <th scope="col" className="px-2.5 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Workout
+                      </th>
+                      {Array.from({ length: tableMaxSetColumns }, (_, idx) => (
+                        <th key={idx} scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+                          Set {idx + 1}
+                        </th>
+                      ))}
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+                        Reps
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+                        Burn
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+                        Act
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {displayedTableRecords.map((row, rowIdx) => {
+                      const theme = getMuscleTheme(row.muscleGroup, row.category);
+                      const isCardio = row.category === 'cardio' || row.category === 'hiit';
+                      const rowBg = rowIdx % 2 === 0 ? 'bg-[#18181E]' : 'bg-[#131317]';
+                      return (
+                        <tr key={`${row.date}-${row.id}`} className={`${rowBg} hover:bg-white/[0.04]`}>
+                          <th
+                            scope="row"
+                            className={`sticky left-0 z-10 ${rowBg} px-2.5 py-2 font-mono font-semibold text-zinc-200 whitespace-nowrap border-b border-white/[0.05]`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectedRecordDate(row.date);
+                                setRecordsTab('day');
+                              }}
+                              className="hover:text-red-400 underline-offset-2 hover:underline"
+                            >
+                              {row.date}
+                            </button>
+                          </th>
+                          <td className="px-2 py-2 font-medium text-zinc-300 whitespace-nowrap border-b border-white/[0.05]">
+                            {row.dayShort}
+                          </td>
+                          <td className="px-2 py-2 whitespace-nowrap border-b border-white/[0.05]">
+                            <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${theme.pillClass}`}>
+                              {theme.shortLabel}
+                            </span>
+                          </td>
+                          <td className="px-2.5 py-2 font-semibold text-white whitespace-nowrap border-b border-white/[0.05]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openExerciseHistory({
+                                  name: row.name,
+                                  muscleGroup: row.muscleGroup,
+                                  category: row.category,
+                                  exerciseId: row.exerciseId,
+                                })
+                              }
+                              className="hover:text-red-300 text-left"
+                            >
+                              {row.name}
+                            </button>
+                          </td>
+                          {Array.from({ length: tableMaxSetColumns }, (_, sIdx) => {
+                            const s = row.sets[sIdx];
+                            return (
+                              <td
+                                key={sIdx}
+                                className="px-2 py-2 font-mono text-zinc-200 whitespace-nowrap text-center border-b border-white/[0.05]"
+                              >
+                                {s ? (isCardio ? `${s.durationMin ?? 20}m` : `${s.weightKg}kg×${s.reps}`) : '—'}
+                              </td>
+                            );
+                          })}
+                          <td className="px-2 py-2 font-mono font-bold text-zinc-100 whitespace-nowrap text-right border-b border-white/[0.05]">
+                            {row.totalReps}
+                          </td>
+                          <td className="px-2 py-2 font-mono font-bold text-red-400 whitespace-nowrap text-right border-b border-white/[0.05]">
+                            {row.aiBurnStatus === 'pending' ? '...' : `${row.caloriesBurned}k`}
+                          </td>
+                          <td className="px-2 py-2 whitespace-nowrap text-center border-b border-white/[0.05]">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExerciseForDate(row.date, row.id)}
+                              aria-label={`Delete ${row.name} on ${row.date}`}
+                              className="p-1 text-zinc-500 hover:text-red-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ---- VIEW 2: COLLAPSIBLE DAY CARDS (Edit Sets Inline + Dropdown) ---- */}
         {recordsTab === 'day' && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-[#18181E] px-2 py-1.5 rounded-xl border border-white/[0.06]">
@@ -2022,7 +2247,9 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="font-mono font-bold text-white px-1">{inspectedRecordDate}</span>
+                <span className="font-mono font-bold text-white px-1">
+                  {inspectedRecordDate} ({getDayShortName(inspectedRecordDate)})
+                </span>
                 <button
                   type="button"
                   aria-label="Next day record"
@@ -2042,7 +2269,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[10.5px] text-zinc-300">
                   {inspectedTotals.completedSets}s · {inspectedTotals.totalReps}r ·{' '}
-                  {inspectedTotals.totalVolumeKg.toLocaleString()}kg ·{' '}
                   <strong className="text-red-400">{inspectedTotals.caloriesBurned}k</strong>
                 </span>
                 {inspectedWorkout.exercises.length > 0 && (
@@ -2070,7 +2296,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
 
             {inspectedWorkout.exercises.length === 0 ? (
               <div className="p-4 rounded-xl bg-[#18181E]/60 border border-dashed border-white/10 text-center text-[11px] text-zinc-400">
-                No workout records on {inspectedRecordDate}. Add from above or inspect past dates in Week / Month Calendar.
+                No workout records on {inspectedRecordDate}.
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -2086,7 +2312,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                       key={ex.id}
                       className={`bg-[#18181E] border border-white/[0.08] border-l-4 ${theme.borderLeftClass} rounded-xl px-2.5 py-2`}
                     >
-                      {/* Compact Default Collapsed Card Header */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -2143,7 +2368,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Expanded Full Details & Inline Set Editor (Only on Dropdown Click) */}
                       {isExpanded && (
                         <div
                           id={`ex-details-${ex.id}`}
@@ -2273,7 +2497,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </div>
         )}
 
-        {/* ---- VIEW B: WEEK CHART + 7-DAY SUMMARY ROWS ---- */}
+        {/* ---- VIEW 3: WEEK CHART ---- */}
         {recordsTab === 'week' && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-4 gap-1.5 text-center bg-[#18181E] border border-white/[0.06] rounded-xl p-2 text-[10.5px] font-mono">
@@ -2356,7 +2580,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           </div>
         )}
 
-        {/* ---- VIEW C: MONTHLY CALENDAR CHART UI ---- */}
+        {/* ---- VIEW 4: MONTH CALENDAR ---- */}
         {recordsTab === 'month' && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 bg-[#18181E] border border-white/[0.06] rounded-xl px-2.5 py-1.5">
@@ -2450,49 +2674,6 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
               </div>
             </div>
 
-            <div className="p-2.5 rounded-xl bg-[#18181E] border border-white/10 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-mono font-bold text-white">
-                  {inspectedRecordDate} ({inspectedWorkout.exercises.length})
-                </span>
-                {inspectedWorkout.exercises.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRecordsTab('day')}
-                    className="h-6 px-2 text-[10px] font-bold bg-red-600 text-white rounded-md"
-                  >
-                    Open Day Log
-                  </button>
-                )}
-              </div>
-
-              {inspectedWorkout.exercises.length === 0 ? (
-                <p className="text-[10.5px] text-zinc-400">No workout logged on {inspectedRecordDate}.</p>
-              ) : (
-                <div className="space-y-1">
-                  {inspectedWorkout.exercises.map((ex) => {
-                    const stats = calculateExerciseCalories(ex, profile.currentWeightKg);
-                    const theme = getMuscleTheme(ex.muscleGroup, ex.category);
-                    return (
-                      <div
-                        key={ex.id}
-                        className="px-2 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.06] flex items-center justify-between gap-2 text-[10.5px]"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className={`w-2 h-2 rounded-full ${theme.dotClass} shrink-0`} />
-                          <span className="font-semibold text-white truncate">{ex.name}</span>
-                        </div>
-                        <span className="font-mono text-zinc-300 shrink-0">
-                          {stats.completedSets}s·{stats.totalReps}r·{stats.volumeKg}kg·
-                          <strong className="text-red-400">{stats.caloriesBurned}k</strong>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
             {monthData.chartData.length > 0 && (
               <div className="h-32 w-full bg-[#18181E] border border-white/[0.06] rounded-xl p-2">
                 <ResponsiveContainer width="100%" height="100%">
@@ -2520,13 +2701,13 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       </section>
 
       {/* ================================================================= */}
-      {/* PREVIOUS RECORDS DIALOG (Check history & optionally copy/delete)  */}
+      {/* PREVIOUS RECORDS DIALOG (Striped Data Table UI from Screenshot 3) */}
       {/* ================================================================= */}
       <dialog
         ref={historyDialogRef}
         {...({ closedby: 'any' } as Record<string, string>)}
         aria-labelledby="prev-records-title"
-        className="m-auto w-full max-w-md bg-[#121216] text-zinc-100 border border-white/10 rounded-2xl p-4 space-y-3 shadow-2xl"
+        className="m-auto w-[96vw] max-w-xl bg-[#121216] text-zinc-100 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-2xl"
       >
         {historyTarget && (
           <>
@@ -2538,7 +2719,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                     {historyTarget.name}
                   </h1>
                   <p className="text-[10px] text-zinc-400">
-                    Previous Records ({modalHistoryRecords.length})
+                    Previous Records Table ({modalHistoryRecords.length})
                   </p>
                 </div>
               </div>
@@ -2557,59 +2738,104 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                 No previous logs found for {historyTarget.name}.
               </p>
             ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
-                {modalHistoryRecords.map((rec) => (
-                  <div
-                    key={`${rec.date}-${rec.id}`}
-                    className="p-2.5 rounded-xl bg-[#18181E] border border-white/[0.08] space-y-1.5 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-bold text-white">{rec.date}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-zinc-300">
-                          Max {rec.maxWeightKg}kg · {rec.totalReps}r ·{' '}
-                          <strong className="text-red-400">{rec.caloriesBurned}k</strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveExerciseForDate(rec.date, rec.id)}
-                          aria-label={`Delete ${historyTarget.name} record on ${rec.date}`}
-                          className="p-1 text-zinc-500 hover:text-red-400"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {rec.sets.map((s, sIdx) => (
-                        <span
-                          key={sIdx}
-                          className="px-1.5 py-0.5 rounded bg-[#09090B] border border-white/10 text-[10px] font-mono text-zinc-200"
-                        >
-                          #{sIdx + 1}:{' '}
-                          {rec.category === 'cardio' || rec.category === 'hiit'
-                            ? `${s.durationMin ?? 20}m`
-                            : `${s.weightKg}kg×${s.reps}`}
-                        </span>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="prev-records-title"
+                className="overflow-auto max-w-full max-h-72 rounded-xl border border-white/10 bg-[#131317]"
+              >
+                <table className="w-full text-left border-separate border-spacing-0 text-[10.5px]">
+                  <thead className="sticky top-0 z-20 bg-[#09090B] text-white">
+                    <tr>
+                      <th scope="col" className="sticky left-0 z-30 bg-[#09090B] px-2.5 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Date
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15">
+                        Day
+                      </th>
+                      {Array.from({ length: modalMaxSetColumns }, (_, idx) => (
+                        <th key={idx} scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+                          Set {idx + 1}
+                        </th>
                       ))}
-                    </div>
-                    {historyTarget.allowCopyToDraft && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftSetsStr(String(Math.max(1, rec.sets.length)));
-                          setDraftRepsStr(String(rec.sets[0]?.reps || 10));
-                          setDraftWeightStr(String(rec.maxWeightKg));
-                          setDraftDurationStr(String(rec.sets[0]?.durationMin || 20));
-                          closeExerciseHistory();
-                        }}
-                        className="h-7 px-2.5 text-[10.5px] font-bold bg-red-600 hover:bg-red-500 text-white rounded-lg"
-                      >
-                        Use {rec.sets.length}s × {rec.sets[0]?.reps || 10}r @ {rec.maxWeightKg}kg
-                      </button>
-                    )}
-                  </div>
-                ))}
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+                        Reps
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-right">
+                        Burn
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-bold whitespace-nowrap border-b border-white/15 text-center">
+                        Act
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {modalHistoryRecords.map((rec, rowIdx) => {
+                      const rowBg = rowIdx % 2 === 0 ? 'bg-[#18181E]' : 'bg-[#131317]';
+                      const isCardio = rec.category === 'cardio' || rec.category === 'hiit';
+                      return (
+                        <tr key={`${rec.date}-${rec.id}`} className={`${rowBg} hover:bg-white/[0.04]`}>
+                          <th
+                            scope="row"
+                            className={`sticky left-0 z-10 ${rowBg} px-2.5 py-2 font-mono font-semibold text-white whitespace-nowrap border-b border-white/[0.05]`}
+                          >
+                            {rec.date}
+                          </th>
+                          <td className="px-2 py-2 text-zinc-300 whitespace-nowrap border-b border-white/[0.05]">
+                            {rec.dayShort}
+                          </td>
+                          {Array.from({ length: modalMaxSetColumns }, (_, sIdx) => {
+                            const s = rec.sets[sIdx];
+                            return (
+                              <td
+                                key={sIdx}
+                                className="px-2 py-2 font-mono text-zinc-200 whitespace-nowrap text-center border-b border-white/[0.05]"
+                              >
+                                {s ? (isCardio ? `${s.durationMin ?? 20}m` : `${s.weightKg}kg×${s.reps}`) : '—'}
+                              </td>
+                            );
+                          })}
+                          <td className="px-2 py-2 font-mono font-bold text-white whitespace-nowrap text-right border-b border-white/[0.05]">
+                            {rec.totalReps}
+                          </td>
+                          <td className="px-2 py-2 font-mono font-bold text-red-400 whitespace-nowrap text-right border-b border-white/[0.05]">
+                            {rec.caloriesBurned}k
+                          </td>
+                          <td className="px-2 py-2 whitespace-nowrap text-center border-b border-white/[0.05]">
+                            <div className="flex items-center justify-center gap-1">
+                              {historyTarget.allowCopyToDraft && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDraftSets(
+                                      rec.sets.map((s) => ({
+                                        reps: String(s.reps || 10),
+                                        weightKg: String(s.weightKg ?? 0),
+                                        durationMin: String(s.durationMin ?? 20),
+                                      }))
+                                    );
+                                    closeExerciseHistory();
+                                  }}
+                                  className="h-6 px-2 text-[10px] font-bold bg-red-600 hover:bg-red-500 text-white rounded"
+                                >
+                                  Use
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveExerciseForDate(rec.date, rec.id)}
+                                aria-label={`Delete record on ${rec.date}`}
+                                className="p-1 text-zinc-500 hover:text-red-400"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </>
