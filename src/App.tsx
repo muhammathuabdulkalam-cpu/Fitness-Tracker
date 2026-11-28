@@ -39,7 +39,7 @@ const NAV_ITEMS: Array<{
   { id: 'steps', label: 'Step Counter', shortLabel: 'Steps', icon: Footprints },
   { id: 'food', label: 'Food Tracker', shortLabel: 'Food', icon: Utensils },
   { id: 'workout', label: 'Gym Workout', shortLabel: 'Gym', icon: Dumbbell },
-  { id: 'weight', label: 'Body, Cult & Photos', shortLabel: 'Body', icon: Scale },
+  { id: 'weight', label: 'Weight Management', shortLabel: 'Weight', icon: Scale },
   { id: 'profile', label: 'Profile & Goals', shortLabel: 'Profile', icon: User },
 ];
 
@@ -48,7 +48,7 @@ const VIEW_TITLES: Record<AppTab, string> = {
   steps: 'Step Counter',
   food: 'Food & Calories',
   workout: 'Gym Workout',
-  weight: 'Body & Photos',
+  weight: 'Weight Management',
   profile: 'Profile & Goals',
 };
 
@@ -58,7 +58,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('overview');
   const [hasVisitedSteps, setHasVisitedSteps] = useState(false);
-  const [weightInitialSubTab, setWeightInitialSubTab] = useState<'weight' | 'photos'>('weight');
+  const [weightInitialSubTab, setWeightInitialSubTab] = useState<'weight' | 'cult' | 'photos'>('weight');
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
 
   // Collect all dates that contain saved user logs for Calendar Picker red indicators
