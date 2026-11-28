@@ -97,9 +97,27 @@ export function calculateTDEE(profile: UserProfile): number {
   return Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] ?? 1.375));
 }
 
+/** Keep the pace direction and magnitude aligned with the goal and available pace choices. */
+export function normalizeWeeklyPaceForGoal(
+  goalWeightKg: number,
+  currentWeightKg: number,
+  weeklyPaceKg: number
+): number {
+  const pace = Number.isFinite(weeklyPaceKg) ? weeklyPaceKg : 0;
+  const weightDiff = goalWeightKg - currentWeightKg;
+  const goalDirection = Math.abs(weightDiff) < 0.2 ? 0 : Math.sign(weightDiff);
+  const direction = goalDirection || Math.sign(pace);
+  const supportedPaces = direction > 0 ? [0, 0.25, 0.5] : [0, 0.25, 0.5, 0.75];
+  const paceMagnitude = Math.abs(pace);
+  const closestPace = supportedPaces.reduce((closest, pace) =>
+    Math.abs(pace - paceMagnitude) < Math.abs(closest - paceMagnitude) ? pace : closest
+  );
+  return direction * closestPace;
+}
+
 /**
  * Personalized Daily Nutrition Targets based on Goal Weight and Weekly Pace
- * 1 kg of body mass change ≈ 7700 kcal -> daily adjustment = (weeklyPaceKg * 7700) / 7
+ * 1 kg of body mass change ≈ 7700 kcal; goal direction selects deficit or surplus.
  */
 export function calculateDailyTargets(profile: UserProfile): {
   bmr: number;
@@ -109,7 +127,7 @@ export function calculateDailyTargets(profile: UserProfile): {
   carbsG: number;
   fatG: number;
   fiberG: number;
-  estimatedWeeksToGoal: number;
+  estimatedWeeksToGoal: number | null;
 } {
   const bmr = calculateBMR(
     profile.currentWeightKg,
@@ -119,17 +137,23 @@ export function calculateDailyTargets(profile: UserProfile): {
   );
   const tdee = calculateTDEE(profile);
 
-  const weightDiff = profile.goalWeightKg - profile.currentWeightKg; // negative = fat loss
-  let dailyDelta = Math.round((profile.weeklyPaceKg * 7700) / 7);
+  const weightDiff = profile.goalWeightKg - profile.currentWeightKg;
+  const goalDirection = Math.abs(weightDiff) < 0.2 ? 0 : Math.sign(weightDiff);
+  const paceKgPerWeek = Math.abs(
+    normalizeWeeklyPaceForGoal(
+      profile.goalWeightKg,
+      profile.currentWeightKg,
+      profile.weeklyPaceKg
+    )
+  );
+  const dailyDelta =
+    goalDirection === 0 ? 0 : Math.round((goalDirection * paceKgPerWeek * 7700) / 7);
 
-  // Align direction if user has a goal weight but pace is 0
-  if (dailyDelta === 0 && Math.abs(weightDiff) >= 0.5) {
-    dailyDelta = weightDiff < 0 ? -400 : 250;
-  }
-
-  // Enforce safe clinical floor (1200 female / 1500 male)
+  // Enforce a safe calorie floor while keeping cuts at or below maintenance.
   const minFloor = profile.gender === 'female' ? 1200 : 1450;
-  const targetCalories = Math.max(minFloor, Math.round(tdee + dailyDelta));
+  // When maintenance is already below the usual floor, never turn a cut into a surplus.
+  const targetFloor = goalDirection <= 0 ? Math.min(minFloor, tdee) : minFloor;
+  const targetCalories = Math.max(targetFloor, Math.round(tdee + dailyDelta));
 
   // Protein: 1.8g/kg goal weight during cut, 1.6g/kg during maintenance/gain (clamped sensibly)
   const refWeight = Math.min(profile.currentWeightKg, Math.max(profile.goalWeightKg, 45));
@@ -144,9 +168,12 @@ export function calculateDailyTargets(profile: UserProfile): {
   const carbsG = Math.round(remainingKcal / 4);
   const fiberG = profile.gender === 'female' ? 28 : 34;
 
-  const absPace = Math.abs(profile.weeklyPaceKg) > 0.05 ? Math.abs(profile.weeklyPaceKg) : 0.4;
   const estimatedWeeksToGoal =
-    Math.abs(weightDiff) < 0.2 ? 0 : Math.ceil(Math.abs(weightDiff) / absPace);
+    Math.abs(weightDiff) < 0.2
+      ? 0
+      : paceKgPerWeek > 0
+        ? Math.ceil(Math.abs(weightDiff) / paceKgPerWeek)
+        : null;
 
   return {
     bmr,

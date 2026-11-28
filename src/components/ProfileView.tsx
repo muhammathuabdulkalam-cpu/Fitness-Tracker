@@ -5,6 +5,7 @@ import type { ActivityLevel, Gender, UserProfile } from '../types/fitness';
 import {
   calculateBMI,
   calculateDailyTargets,
+  normalizeWeeklyPaceForGoal,
   calculateStrideLengthMeters,
 } from '../utils/fitnessMath';
 
@@ -72,7 +73,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     goalWeightKg: Math.max(25, Math.min(300, Number(goalWeightKg) || profile.goalWeightKg)),
     activityLevel,
     dailyStepGoal: Math.max(1000, Math.min(100000, Number(dailyStepGoal) || profile.dailyStepGoal)),
-    weeklyPaceKg: Number.isFinite(Number(weeklyPaceKg)) ? Number(weeklyPaceKg) : profile.weeklyPaceKg,
+    weeklyPaceKg: normalizeWeeklyPaceForGoal(
+      Math.max(25, Math.min(300, Number(goalWeightKg) || profile.goalWeightKg)),
+      Math.max(25, Math.min(300, Number(currentWeightKg) || profile.currentWeightKg)),
+      Number.isFinite(Number(weeklyPaceKg)) ? Number(weeklyPaceKg) : profile.weeklyPaceKg
+    ),
   };
 
   const targets = calculateDailyTargets(previewProfile);
@@ -303,7 +308,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </label>
               <select
                 id="profile-pace"
-                value={weeklyPaceKg}
+                value={String(previewProfile.weeklyPaceKg)}
                 onChange={(e) => setWeeklyPaceKg(e.target.value)}
                 className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-[#18181E] text-white border border-white/10 rounded-2xl"
               >
@@ -369,12 +374,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </span>
             </div>
             <div className="py-2.5 flex justify-between">
-              <span className="text-zinc-400">Maintenance (TDEE)</span>
-              <span className="font-mono tabular-nums font-semibold text-white">
-                {targets.tdee.toLocaleString()} kcal
-              </span>
-            </div>
-            <div className="py-2.5 flex justify-between">
               <span className="text-zinc-400">Daily Intake Goal</span>
               <span className="font-mono tabular-nums font-bold text-red-400" data-testid="profile-target-kcal">
                 {targets.targetCalories.toLocaleString()} kcal
@@ -393,7 +392,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="py-2.5 flex justify-between">
               <span className="text-zinc-400">Time to Goal</span>
               <span className="font-mono tabular-nums text-zinc-200">
-                {targets.estimatedWeeksToGoal === 0 ? 'At goal' : `~${targets.estimatedWeeksToGoal} wks`}
+                {targets.estimatedWeeksToGoal === 0
+                  ? 'At goal'
+                  : targets.estimatedWeeksToGoal === null
+                    ? 'No pace set'
+                    : `~${targets.estimatedWeeksToGoal} wks`}
               </span>
             </div>
           </div>

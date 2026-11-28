@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CartesianGrid,
@@ -32,7 +32,12 @@ import type {
   UserProfile,
   WeightEntry,
 } from '../types/fitness';
-import { calculateBMI, calculateDailyTargets, round1 } from '../utils/fitnessMath';
+import {
+  calculateBMI,
+  calculateDailyTargets,
+  normalizeWeeklyPaceForGoal,
+  round1,
+} from '../utils/fitnessMath';
 import { readApiResponse } from '../utils/apiResponse';
 import { TransformationGallery } from './TransformationGallery';
 
@@ -45,7 +50,7 @@ interface WeightCultViewProps {
   onAddWeightEntry: (entry: WeightEntry) => void;
   onDeleteWeightEntry: (id: string) => void;
   onAddCultAnalysis: (analysis: CultAnalysisResult) => void;
-  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
   onUploadTransformationPhoto: (params: {
     date: string;
     file: File;
@@ -87,6 +92,7 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const [goalWeightInput, setGoalWeightInput] = useState(String(profile.goalWeightKg));
   const [weeklyPaceInput, setWeeklyPaceInput] = useState<number>(profile.weeklyPaceKg);
   const [planSavedMsg, setPlanSavedMsg] = useState<string | null>(null);
+  const [planSaveError, setPlanSaveError] = useState<string | null>(null);
 
   // Daily Weigh-In state
   const [weightInput, setWeightInput] = useState(
@@ -104,7 +110,6 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const [waterInput, setWaterInput] = useState(
     latest?.bodyWaterPercent ? String(latest.bodyWaterPercent) : ''
   );
-  const [notesInput, setNotesInput] = useState('');
   const [weightFeedback, setWeightFeedback] = useState<string | null>(null);
   const [weightError, setWeightError] = useState<string | null>(null);
 
@@ -129,6 +134,11 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const [cultError, setCultError] = useState<string | null>(null);
   const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
   const cultFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setGoalWeightInput(String(profile.goalWeightKg));
+    setWeeklyPaceInput(profile.weeklyPaceKg);
+  }, [profile.goalWeightKg, profile.weeklyPaceKg]);
 
   const mergedMetrics = useMemo(() => {
     const ext = activeAnalysis?.extractedMetrics;
@@ -184,40 +194,56 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
     const parsedGoal = Number(goalWeightInput);
     return {
       ...profile,
-      currentWeightKg: currentKg,
+      currentWeightKg: profile.currentWeightKg,
       goalWeightKg:
         Number.isFinite(parsedGoal) && parsedGoal >= 25 && parsedGoal <= 250
           ? round1(parsedGoal)
           : profile.goalWeightKg,
-      weeklyPaceKg: weeklyPaceInput,
+      weeklyPaceKg: normalizeWeeklyPaceForGoal(
+        Number.isFinite(parsedGoal) ? parsedGoal : profile.goalWeightKg,
+        profile.currentWeightKg,
+        weeklyPaceInput
+      ),
     };
-  }, [profile, currentKg, goalWeightInput, weeklyPaceInput]);
+  }, [profile, goalWeightInput, weeklyPaceInput]);
 
   const planTargets = useMemo(() => calculateDailyTargets(previewProfile), [previewProfile]);
 
   const projectedTargetDate = useMemo(() => {
-    if (planTargets.estimatedWeeksToGoal <= 0) return 'At Goal';
+    if (planTargets.estimatedWeeksToGoal === 0) return 'At Goal';
+    if (planTargets.estimatedWeeksToGoal === null) return 'Set weekly pace';
     const d = new Date();
     d.setDate(d.getDate() + planTargets.estimatedWeeksToGoal * 7);
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }, [planTargets.estimatedWeeksToGoal]);
 
-  const handleSaveWeightPlan = (e: React.FormEvent) => {
+  const handleSaveWeightPlan = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedGoal = Number(goalWeightInput);
     if (!Number.isFinite(parsedGoal) || parsedGoal < 25 || parsedGoal > 250) {
-      setPlanSavedMsg('Enter a goal weight between 25 and 250 kg.');
+      setPlanSavedMsg(null);
+      setPlanSaveError('Enter a goal weight between 25 and 250 kg.');
       return;
     }
-    onUpdateProfile({
-      goalWeightKg: round1(parsedGoal),
-      weeklyPaceKg: weeklyPaceInput,
-    });
-    setPlanSavedMsg(
-      `Weight plan saved: target ${round1(parsedGoal)} kg at ${
-        weeklyPaceInput > 0 ? `+${weeklyPaceInput}` : weeklyPaceInput
-      } kg/wk (${planTargets.targetCalories.toLocaleString()} kcal/day).`
+    setPlanSaveError(null);
+    const normalizedPace = normalizeWeeklyPaceForGoal(
+      parsedGoal,
+      profile.currentWeightKg,
+      weeklyPaceInput
     );
+    try {
+      await onUpdateProfile({
+        goalWeightKg: round1(parsedGoal),
+        weeklyPaceKg: normalizedPace,
+      });
+      setPlanSavedMsg(
+        `Weight plan saved: target ${round1(parsedGoal)} kg at ${
+          normalizedPace > 0 ? `+${normalizedPace}` : normalizedPace
+        } kg/wk (${planTargets.targetCalories.toLocaleString()} kcal/day).`
+      );
+    } catch (err) {
+      setPlanSaveError(err instanceof Error ? err.message : 'Could not save the weight plan.');
+    }
   };
 
   const handleLogWeight = (e: React.FormEvent) => {
@@ -239,10 +265,8 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
       visceralFat: visceralInput ? Number(visceralInput) : undefined,
       bodyWaterPercent: waterInput ? round1(Number(waterInput)) : undefined,
       source: 'manual',
-      notes: notesInput.trim() || undefined,
     };
     onAddWeightEntry(entry);
-    setNotesInput('');
     setWeightFeedback(`Saved ${entry.weightKg} kg (BMI ${bmiCalc.bmi}) for ${selectedDate}.`);
   };
 
@@ -421,13 +445,21 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
   const handleApplyRoadmapToProfile = (analysis: CultAnalysisResult) => {
     const r = analysis.goalRoadmap;
     const m = analysis.extractedMetrics;
+    const currentWeightKg =
+      m.weightKg && m.weightKg > 20 ? round1(m.weightKg) : profile.currentWeightKg;
+    const goalWeightKg = r.targetWeightKg > 30 ? round1(r.targetWeightKg) : profile.goalWeightKg;
+    const weeklyPaceKg = normalizeWeeklyPaceForGoal(
+      goalWeightKg,
+      currentWeightKg,
+      Number.isFinite(r.weeklyPaceKg) ? round1(r.weeklyPaceKg) : profile.weeklyPaceKg
+    );
     onUpdateProfile({
-      currentWeightKg: m.weightKg && m.weightKg > 20 ? round1(m.weightKg) : profile.currentWeightKg,
+      currentWeightKg,
       heightCm: m.heightCm && m.heightCm > 100 ? Math.round(m.heightCm) : profile.heightCm,
       age: m.age && m.age >= 12 && m.age <= 100 ? Math.round(m.age) : profile.age,
-      goalWeightKg: r.targetWeightKg > 30 ? round1(r.targetWeightKg) : profile.goalWeightKg,
+      goalWeightKg,
       dailyStepGoal: r.recommendedDailySteps >= 3000 ? Math.round(r.recommendedDailySteps) : profile.dailyStepGoal,
-      weeklyPaceKg: Number.isFinite(r.weeklyPaceKg) ? round1(r.weeklyPaceKg) : profile.weeklyPaceKg,
+      weeklyPaceKg,
     });
     setAppliedBanner('Synced Cult metrics, goal weight, pace, and daily step target to your profile.');
   };
@@ -574,20 +606,6 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                   />
                 </div>
 
-                <div className="flex-1 min-w-0">
-                  <label htmlFor="daily-weight-notes" className="block text-xs font-medium text-zinc-400 mb-1">
-                    Note (optional)
-                  </label>
-                  <input
-                    id="daily-weight-notes"
-                    type="text"
-                    placeholder="Morning fasted weigh-in"
-                    value={notesInput}
-                    onChange={(e) => setNotesInput(e.target.value)}
-                    className="w-full min-h-[48px] px-3.5 py-2.5 text-base sm:text-sm bg-[#18181E] text-white placeholder:text-zinc-500 border border-white/10 rounded-2xl"
-                  />
-                </div>
-
                 <motion.button
                   whileTap={{ scale: 0.97 }}
                   type="submit"
@@ -682,7 +700,7 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
               <div>
                 <h2 className="text-lg font-bold text-white">Weight Management Planner</h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Track daily weight, rolling 7-day average, calorie deficit budget, and projected goal date
+                  Track daily weight, rolling 7-day average, calorie target, and projected goal date
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#18181E] border border-white/10 text-xs font-mono tabular-nums text-zinc-200">
@@ -724,14 +742,22 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                   <span className="text-xs font-normal text-zinc-400">kcal</span>
                 </p>
                 <p className="text-[11px] font-mono tabular-nums text-emerald-400 mt-0.5">
-                  {dailyDeltaKcal <= 0 ? `${dailyDeltaKcal} kcal deficit` : `+${dailyDeltaKcal} kcal surplus`}
+                  {dailyDeltaKcal < 0
+                    ? `${Math.abs(dailyDeltaKcal)} kcal deficit`
+                    : dailyDeltaKcal > 0
+                      ? `+${dailyDeltaKcal} kcal surplus`
+                      : 'At maintenance'}
                 </p>
               </div>
 
               <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3.5">
                 <p className="text-[11px] text-zinc-400">Timeline &amp; Change</p>
                 <p className="text-2xl font-bold font-mono tabular-nums text-white mt-0.5">
-                  {planTargets.estimatedWeeksToGoal === 0 ? 'Done' : `~${planTargets.estimatedWeeksToGoal} wks`}
+                  {planTargets.estimatedWeeksToGoal === 0
+                    ? 'Done'
+                    : planTargets.estimatedWeeksToGoal === null
+                      ? 'No pace'
+                      : `~${planTargets.estimatedWeeksToGoal} wks`}
                 </p>
                 <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 flex items-center gap-1">
                   {periodChange <= 0 ? (
@@ -762,6 +788,7 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                     onChange={(e) => {
                       setGoalWeightInput(e.target.value);
                       setPlanSavedMsg(null);
+                      setPlanSaveError(null);
                     }}
                     className="w-full min-h-[48px] px-3.5 py-2 text-base font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                   />
@@ -773,10 +800,15 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                   </label>
                   <select
                     id="wm-weekly-pace"
-                    value={weeklyPaceInput}
+                    value={normalizeWeeklyPaceForGoal(
+                      Number(goalWeightInput) || profile.goalWeightKg,
+                      profile.currentWeightKg,
+                      weeklyPaceInput
+                    )}
                     onChange={(e) => {
                       setWeeklyPaceInput(Number(e.target.value));
                       setPlanSavedMsg(null);
+                      setPlanSaveError(null);
                     }}
                     className="w-full min-h-[48px] px-3 py-2 text-sm bg-[#09090B] text-white border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                   >
@@ -798,19 +830,29 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
                 </motion.button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-zinc-400 pt-1">
-                <span className="flex items-center gap-1">
-                  <Flame className="w-3.5 h-3.5 text-red-400" />
-                  BMR: {planTargets.bmr} kcal
-                </span>
-                <span>Maintenance TDEE: {planTargets.tdee} kcal</span>
-                <span>Protein Goal: {planTargets.proteinG}g/day</span>
-                <span>Carbs: {planTargets.carbsG}g · Fat: {planTargets.fatG}g</span>
+              <div className="rounded-xl bg-[#09090B]/70 border border-white/[0.06] px-3 py-2.5 space-y-1.5">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-zinc-500">
+                  Daily Calorie Targets
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-zinc-400">
+                  <span className="flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 text-red-400" />
+                    BMR: {planTargets.bmr} kcal
+                  </span>
+                  <span>Maintenance TDEE: {planTargets.tdee} kcal</span>
+                  <span>Protein Goal: {planTargets.proteinG}g/day</span>
+                  <span>Carbs: {planTargets.carbsG}g · Fat: {planTargets.fatG}g</span>
+                </div>
               </div>
 
               {planSavedMsg && (
                 <p role="status" aria-live="polite" className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded-xl px-3 py-2">
                   {planSavedMsg}
+                </p>
+              )}
+              {planSaveError && (
+                <p role="alert" className="text-xs text-red-300 bg-red-950/40 border border-red-500/30 rounded-xl px-3 py-2">
+                  {planSaveError}
                 </p>
               )}
             </form>
@@ -1333,9 +1375,9 @@ export const WeightCultView: React.FC<WeightCultViewProps> = ({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3.5">
-                    <p className="text-[11px] text-zinc-400">Daily Intake</p>
+                    <p className="text-[11px] text-zinc-400">Current Daily Target</p>
                     <p className="text-lg font-bold font-mono tabular-nums text-white mt-0.5">
-                      {activeAnalysis.goalRoadmap.recommendedDailyCalories.toLocaleString()} kcal
+                      {planTargets.targetCalories.toLocaleString()} kcal
                     </p>
                   </div>
                   <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3.5">

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bar,
   BarChart,
@@ -11,6 +12,7 @@ import {
 import {
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -59,10 +61,10 @@ interface WorkoutTrackerViewProps {
   routines: WorkoutRoutine[];
   workoutsByDate: Record<string, DailyWorkoutLog>;
   workoutForDate?: DailyWorkoutLog;
-  onSaveWorkout: (date: string, workout: DailyWorkoutLog) => void;
+  onSaveWorkout: (date: string, workout: DailyWorkoutLog) => Promise<void> | void;
   onSaveRoutine: (routine: WorkoutRoutine) => void;
   onDeleteRoutine: (routineId: string) => void;
-  onAddCustomExercise: (exercise: ExerciseTemplate) => void;
+  onAddCustomExercise: (exercise: ExerciseTemplate) => Promise<void> | void;
 }
 
 interface DraftSetRow {
@@ -111,6 +113,11 @@ interface FlatWorkoutRecord {
 const WEEKLY_PLAN_STORAGE_KEY = 'afzyfit_fixed_weekly_plan_v2';
 const ACTIVE_MODE_STORAGE_KEY = 'afzyfit_workout_mode_v1';
 const DAY_MUSCLES_STORAGE_KEY = 'afzyfit_day_muscles_v1';
+const EMPTY_DRAFT_SETS: DraftSetRow[] = [
+  { reps: '', weightKg: '', durationMin: '' },
+  { reps: '', weightKg: '', durationMin: '' },
+  { reps: '', weightKg: '', durationMin: '' },
+];
 
 const WEEKDAYS: Array<{ key: WeekdayKey; short: string; label: string }> = [
   { key: 'mon', short: 'Mon', label: 'Monday' },
@@ -415,6 +422,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     setConfirmClearDay(false);
     setInlineDraftId(null);
     setStatusNotice(null);
+    setSuccessToast(null);
     const [y, m] = selectedDate.split('-').map(Number);
     if (y && m) {
       setCalendarCursor({ year: y, month: m - 1 });
@@ -442,7 +450,29 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const [burnError, setBurnError] = useState<string | null>(null);
   const lastAnalyzedSigRef = useRef<string>('');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const successToastTimerRef = useRef<number | null>(null);
   const [restSecondsLeft, setRestSecondsLeft] = useState(0);
+
+  const showSuccessToast = (message: string) => {
+    setSuccessToast(message);
+    if (successToastTimerRef.current !== null) {
+      window.clearTimeout(successToastTimerRef.current);
+    }
+    successToastTimerRef.current = window.setTimeout(() => {
+      setSuccessToast(null);
+      successToastTimerRef.current = null;
+    }, 3500);
+  };
+
+  useEffect(
+    () => () => {
+      if (successToastTimerRef.current !== null) {
+        window.clearTimeout(successToastTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (restSecondsLeft <= 0) return;
@@ -795,7 +825,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     setDraftSets((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
   };
 
-  const logTemplateWithDraftSets = (tmpl: ExerciseTemplate) => {
+  const logTemplateWithDraftSets = async (tmpl: ExerciseTemplate): Promise<boolean> => {
     const isCardio = tmpl.category === 'cardio' || tmpl.category === 'hiit';
     const newLog: WorkoutExerciseLog = {
       id: `wk-ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -816,19 +846,30 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     };
 
     const nextExercises = [...activeWorkout.exercises, newLog];
-    updateWorkout({
-      date: selectedDate,
-      routineName: buildSessionTitle(nextExercises, activeWorkout.routineName),
-      exercises: nextExercises,
-      notes: activeWorkout.notes,
-    });
+    try {
+      await onSaveWorkout(selectedDate, {
+        date: selectedDate,
+        routineName: buildSessionTitle(nextExercises, activeWorkout.routineName),
+        exercises: nextExercises,
+        notes: activeWorkout.notes,
+      });
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : 'Could not save the workout.');
+      return false;
+    }
 
-    setStatusNotice(`Logged ${tmpl.name} (${draftSets.length} sets) — AI analyzing kcal...`);
+    setStatusNotice(null);
+    showSuccessToast(`Added ${tmpl.name} to your workout`);
     setInlineDraftId(null);
+    setDraftSets(EMPTY_DRAFT_SETS.map((row) => ({ ...row })));
+    setPickerSearch('');
+    setAiQuery('');
+    setAiResults([]);
     setInspectedRecordDate(selectedDate);
+    return true;
   };
 
-  const handleManualAddAndLog = (e: React.FormEvent) => {
+  const handleManualAddAndLog = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = manualExName.trim();
     if (!trimmed) return;
@@ -846,15 +887,20 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
       defaultWeightKg: isCardio ? 0 : Math.max(0, Number(first.weightKg) || 0),
       defaultDurationMin: isCardio ? Math.max(1, Number(first.durationMin) || 20) : undefined,
     };
-    onAddCustomExercise(customTmpl);
+    try {
+      await onAddCustomExercise(customTmpl);
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : 'Could not save the custom exercise.');
+      return;
+    }
     if (!selectedDayMuscles.includes(manualMuscleKey)) {
       setDayMusclesByDate((prev) => ({
         ...prev,
         [selectedDate]: [...selectedDayMuscles, manualMuscleKey],
       }));
     }
-    logTemplateWithDraftSets(customTmpl);
-    setManualExName('');
+    const saved = await logTemplateWithDraftSets(customTmpl);
+    if (saved) setManualExName('');
   };
 
   const handleAISearchInDaySplit = async (e: React.FormEvent) => {
@@ -913,7 +959,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   };
 
   // Weekly Split: Log fixed weekday plan into selectedDate
-  const handleLoadFixedDayPlan = (dayKey: WeekdayKey) => {
+  const handleLoadFixedDayPlan = async (dayKey: WeekdayKey) => {
     const plan = weeklyPlan[dayKey];
     const dayLabel = WEEKDAYS.find((w) => w.key === dayKey)?.label ?? dayKey;
     if (plan.isRest || plan.exercises.length === 0) {
@@ -939,14 +985,21 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
     }));
 
     const nextExercises = [...activeWorkout.exercises, ...mapped];
-    updateWorkout({
-      date: selectedDate,
-      routineName: buildSessionTitle(nextExercises, `${dayLabel} Split`),
-      exercises: nextExercises,
-      notes: activeWorkout.notes,
-    });
+    try {
+      await onSaveWorkout(selectedDate, {
+        date: selectedDate,
+        routineName: buildSessionTitle(nextExercises, `${dayLabel} Split`),
+        exercises: nextExercises,
+        notes: activeWorkout.notes,
+      });
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : 'Could not save the workout.');
+      return;
+    }
     setInspectedRecordDate(selectedDate);
-    setStatusNotice(`Logged ${dayLabel} Split into ${selectedDate} — AI analyzing kcal...`);
+    setStatusNotice(null);
+    showSuccessToast(`Added ${dayLabel} Split to your workout`);
+    setDraftSets(EMPTY_DRAFT_SETS.map((row) => ({ ...row })));
   };
 
   const activeWeeklyDayPlan = weeklyPlan[editingWeekday];
@@ -1946,6 +1999,14 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
           <p role="status" aria-live="polite" className="text-[11px] text-red-200 bg-red-950/50 border border-red-500/30 rounded-xl px-2.5 py-1.5">
             {statusNotice}
           </p>
+        )}
+
+        {successToast && typeof document !== 'undefined' && createPortal(
+          <div role="status" aria-live="polite" className="fixed bottom-24 sm:bottom-6 right-4 z-[60] max-w-[calc(100vw-2rem)] text-xs text-emerald-300 bg-emerald-950/90 backdrop-blur border border-emerald-500/40 rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-lg shadow-emerald-950/40">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{successToast}</span>
+          </div>,
+          document.body
         )}
 
         {/* Compact per-day logged workouts summary (updates immediately when changing date) */}

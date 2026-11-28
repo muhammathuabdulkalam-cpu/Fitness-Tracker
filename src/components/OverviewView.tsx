@@ -452,7 +452,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div>
               <h3 className="text-base font-semibold text-white">Weight Trend vs. Goal</h3>
               <p className="text-xs text-zinc-400 mt-0.5">
-                {latestWeight.weightKg.toFixed(1)} kg → {profile.goalWeightKg.toFixed(1)} kg · Est. {targets.estimatedWeeksToGoal} wks
+                {latestWeight.weightKg.toFixed(1)} kg → {profile.goalWeightKg.toFixed(1)} kg · Est.{' '}
+                {targets.estimatedWeeksToGoal === null
+                  ? 'no pace set'
+                  : `${targets.estimatedWeeksToGoal} wks`}
               </p>
             </div>
             <button

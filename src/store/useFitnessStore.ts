@@ -44,6 +44,7 @@ import type {
   WeightEntry,
   WorkoutRoutine,
 } from '../types/fitness';
+import { normalizeWeeklyPaceForGoal } from '../utils/fitnessMath';
 
 export interface FitnessStoreState {
   profile: UserProfile;
@@ -123,14 +124,16 @@ function clampNum(val: number, min: number, max: number, fallback: number): numb
 }
 
 function sanitizeProfilePayload(profile: UserProfile): UserProfile {
+  const currentWeightKg = clampNum(profile.currentWeightKg, 20, 350, 70);
+  const goalWeightKg = clampNum(profile.goalWeightKg, 20, 350, 65);
   const next: UserProfile = {
     name: (profile.name || 'Athlete').trim().slice(0, 100) || 'Athlete',
     age: clampNum(profile.age, 10, 120, 25),
     gender:
       profile.gender === 'female' || profile.gender === 'other' ? profile.gender : 'male',
     heightCm: clampNum(profile.heightCm, 80, 260, 170),
-    currentWeightKg: clampNum(profile.currentWeightKg, 20, 350, 70),
-    goalWeightKg: clampNum(profile.goalWeightKg, 20, 350, 65),
+    currentWeightKg,
+    goalWeightKg,
     activityLevel:
       profile.activityLevel === 'sedentary' ||
       profile.activityLevel === 'lightly_active' ||
@@ -138,7 +141,11 @@ function sanitizeProfilePayload(profile: UserProfile): UserProfile {
         ? profile.activityLevel
         : 'moderately_active',
     dailyStepGoal: Math.round(clampNum(profile.dailyStepGoal, 500, 150000, 10000)),
-    weeklyPaceKg: clampNum(profile.weeklyPaceKg, -2, 2, -0.5),
+    weeklyPaceKg: normalizeWeeklyPaceForGoal(
+      goalWeightKg,
+      currentWeightKg,
+      clampNum(profile.weeklyPaceKg, -2, 2, -0.5)
+    ),
   };
   if (profile.email !== undefined) {
     next.email = profile.email.slice(0, 160);

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Camera,
@@ -41,10 +42,10 @@ interface FoodTrackerViewProps {
   profile: UserProfile;
   allFoods: FoodCatalogItem[];
   foodLogs: FoodLogEntry[];
-  onAddFoodLog: (entry: FoodLogEntry) => void;
+  onAddFoodLog: (entry: FoodLogEntry) => Promise<void> | void;
   onUpdateFoodLog: (id: string, updated: FoodLogEntry) => void;
   onDeleteFoodLog: (id: string) => void;
-  onAddCustomFood: (food: FoodCatalogItem) => void;
+  onAddCustomFood: (food: FoodCatalogItem) => Promise<void> | void;
 }
 
 type PortionSize = 'small' | 'medium' | 'large';
@@ -229,6 +230,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [aiProviderBadge, setAiProviderBadge] = useState<string | null>(null);
   const [aiSources, setAiSources] = useState<GroundingSource[]>([]);
   const [addedToast, setAddedToast] = useState<string | null>(null);
+  const [foodSaveError, setFoodSaveError] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // In-app live camera stream (for mobile browsers/WebViews where OS file picker is blocked)
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -426,11 +429,32 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   };
 
   const showToast = (msg: string) => {
+    setFoodSaveError(null);
     setAddedToast(msg);
-    window.setTimeout(() => setAddedToast(null), 3500);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setAddedToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
   };
 
-  const logCatalogItem = (
+  const showFoodSaveError = (message: string) => {
+    setAddedToast(null);
+    setFoodSaveError(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    },
+    []
+  );
+
+  const logCatalogItem = async (
     food: FoodCatalogItem,
     logUnit: FoodUnit,
     logQty: number,
@@ -463,32 +487,52 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       unitWeights: scaledWeights,
       timestamp: new Date().toISOString(),
     };
-    onAddFoodLog(entry);
+    await onAddFoodLog(entry);
     return calc;
   };
 
-  const handleLogActiveFood = () => {
+  const handleLogActiveFood = async () => {
     if (!activeFood || parsedQty <= 0) return;
-    const calc = logCatalogItem(activeFood, unit, parsedQty, effectivePortionSize);
-    const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-    showToast(`Added ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
-    setActiveFood(null);
+    setFoodSaveError(null);
+    try {
+      const calc = await logCatalogItem(activeFood, unit, parsedQty, effectivePortionSize);
+      const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
+      showToast(`Added ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
+      setQuantityStr('1');
+      setSearchQuery('');
+      setAiResults([]);
+      setActiveFood(null);
+    } catch (err) {
+      showFoodSaveError(err instanceof Error ? err.message : 'Could not save the food entry.');
+    }
   };
 
-  const handleLogAllDetectedPlate = () => {
+  const handleLogAllDetectedPlate = async () => {
     if (detectedPlateRows.length === 0) return;
+    setFoodSaveError(null);
     let totalKcal = 0;
-    for (const row of detectedPlateRows) {
-      if (row.quantity > 0) {
-        const calc = logCatalogItem(row.item, row.unit, row.quantity, row.size);
-        totalKcal += calc.calories;
+    try {
+      for (const row of detectedPlateRows) {
+        if (row.quantity > 0) {
+          const calc = await logCatalogItem(row.item, row.unit, row.quantity, row.size);
+          totalKcal += calc.calories;
+        }
       }
+      const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
+      showToast(
+        `Added ${detectedPlateRows.length} photo item${detectedPlateRows.length === 1 ? '' : 's'} (${totalKcal} kcal) to ${mealName}`
+      );
+      setDetectedPlateRows([]);
+      setAiImagePreview(null);
+      setAiImageBase64(null);
+      setAiImageMime(null);
+      setPhotoHint('');
+      setSearchQuery('');
+    } catch (err) {
+      showFoodSaveError(
+        err instanceof Error ? err.message : 'Could not save the detected food entries.'
+      );
     }
-    const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-    showToast(
-      `Added ${detectedPlateRows.length} photo item${detectedPlateRows.length === 1 ? '' : 's'} (${totalKcal} kcal) to ${mealName}`
-    );
-    setDetectedPlateRows([]);
   };
 
   const handleInlineEditEntry = (entry: FoodLogEntry, nextUnit: FoodUnit, nextQty: number) => {
@@ -738,9 +782,10 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     void runAISearch(searchQuery, null, null);
   };
 
-  const handleCreateCustomFood = (e: React.FormEvent) => {
+  const handleCreateCustomFood = async (e: React.FormEvent) => {
     e.preventDefault();
     setManualFormError(null);
+    setFoodSaveError(null);
     const trimmedName = customName.trim();
     const calVal = Number(customCal);
     if (!trimmedName) {
@@ -760,77 +805,85 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     const fatVal = Math.max(0, Number(customFat) || 0);
     const fiberVal = Math.max(0, Number(customFiber) || 0);
 
-    if (manualMode === 'direct') {
-      const scaledCal = Math.round(calVal * mult);
-      const scaledPro = round1(proVal * mult);
-      const scaledCarb = round1(carbVal * mult);
-      const scaledFat = round1(fatVal * mult);
-      const scaledFiber = round1(fiberVal * mult);
-      const factor = 100 / servingG;
-      const per100g = {
-        calories: round1(scaledCal * factor),
-        protein: round1(scaledPro * factor),
-        carbs: round1(scaledCarb * factor),
-        fat: round1(scaledFat * factor),
-        fiber: round1(scaledFiber * factor),
-      };
-      const sizeLabel =
-        effectiveManualSize === 'medium'
-          ? ''
-          : ` (${effectiveManualSize === 'small' ? 'Small' : 'Large'})`;
-      const entry: FoodLogEntry = {
-        id: `manual-food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        date: selectedDate,
-        meal: selectedMeal,
-        foodId: `manual-${Date.now()}`,
-        foodName: `${trimmedName}${sizeLabel}`,
-        category: 'Manual Entry',
-        unit: 'g',
-        quantity: servingG,
-        gramsEquivalent: servingG,
-        calories: scaledCal,
-        protein: scaledPro,
-        carbs: scaledCarb,
-        fat: scaledFat,
-        fiber: scaledFiber,
-        per100g,
-        unitWeights: { plate: servingG, bowl: servingG, piece: servingG },
-        timestamp: new Date().toISOString(),
-      };
-      onAddFoodLog(entry);
-      const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-      showToast(`Logged ${entry.foodName} (${entry.calories} kcal) to ${mealName}`);
-    } else {
-      const item: FoodCatalogItem = {
-        id: `custom-${Date.now()}`,
-        name: trimmedName,
-        category: 'Custom Food',
-        per100g: {
-          calories: calVal,
-          protein: proVal,
-          carbs: carbVal,
-          fat: fatVal,
-          fiber: fiberVal,
-        },
-        unitWeights: {
-          bowl: Math.max(10, Number(customServingGrams) || 150),
-          piece: Math.max(10, Number(customServingGrams) || 100),
-        },
-        defaultUnit: 'g',
-        defaultQuantity: 100,
-        servingNote: 'Custom label nutrition per 100g',
-        source: 'custom',
-      };
-      onAddCustomFood(item);
-      openFoodPortionSheet(item);
-    }
+    try {
+      if (manualMode === 'direct') {
+        const scaledCal = Math.round(calVal * mult);
+        const scaledPro = round1(proVal * mult);
+        const scaledCarb = round1(carbVal * mult);
+        const scaledFat = round1(fatVal * mult);
+        const scaledFiber = round1(fiberVal * mult);
+        const factor = 100 / servingG;
+        const per100g = {
+          calories: round1(scaledCal * factor),
+          protein: round1(scaledPro * factor),
+          carbs: round1(scaledCarb * factor),
+          fat: round1(scaledFat * factor),
+          fiber: round1(scaledFiber * factor),
+        };
+        const sizeLabel =
+          effectiveManualSize === 'medium'
+            ? ''
+            : ` (${effectiveManualSize === 'small' ? 'Small' : 'Large'})`;
+        const entry: FoodLogEntry = {
+          id: `manual-food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          date: selectedDate,
+          meal: selectedMeal,
+          foodId: `manual-${Date.now()}`,
+          foodName: `${trimmedName}${sizeLabel}`,
+          category: 'Manual Entry',
+          unit: 'g',
+          quantity: servingG,
+          gramsEquivalent: servingG,
+          calories: scaledCal,
+          protein: scaledPro,
+          carbs: scaledCarb,
+          fat: scaledFat,
+          fiber: scaledFiber,
+          per100g,
+          unitWeights: { plate: servingG, bowl: servingG, piece: servingG },
+          timestamp: new Date().toISOString(),
+        };
+        await onAddFoodLog(entry);
+        const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
+        showToast(`Logged ${entry.foodName} (${entry.calories} kcal) to ${mealName}`);
+      } else {
+        const item: FoodCatalogItem = {
+          id: `custom-${Date.now()}`,
+          name: trimmedName,
+          category: 'Custom Food',
+          per100g: {
+            calories: calVal,
+            protein: proVal,
+            carbs: carbVal,
+            fat: fatVal,
+            fiber: fiberVal,
+          },
+          unitWeights: {
+            bowl: Math.max(10, Number(customServingGrams) || 150),
+            piece: Math.max(10, Number(customServingGrams) || 100),
+          },
+          defaultUnit: 'g',
+          defaultQuantity: 100,
+          servingNote: 'Custom label nutrition per 100g',
+          source: 'custom',
+        };
+        await onAddCustomFood(item);
+        openFoodPortionSheet(item);
+      }
 
-    setCustomName('');
-    setCustomCal('');
-    setCustomPro('');
-    setCustomCarb('');
-    setCustomFat('');
-    setCustomFiber('');
+      setCustomName('');
+      setCustomCal('');
+      setCustomPro('');
+      setCustomCarb('');
+      setCustomFat('');
+      setCustomFiber('');
+      setCustomServingGrams('150');
+      setManualSize('medium');
+      setManualFormError(null);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not save the food entry.';
+      showFoodSaveError(message);
+    }
   };
 
   const calPct = Math.min(100, Math.round((dayTotals.calories / Math.max(1, targets.targetCalories)) * 100));
@@ -1407,11 +1460,19 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </div>
         )}
 
-        {addedToast && (
-          <div role="status" aria-live="polite" className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded-2xl px-3.5 py-2.5 flex items-center gap-2">
+        {addedToast && typeof document !== 'undefined' && createPortal(
+          <div role="status" aria-live="polite" className="fixed bottom-24 sm:bottom-6 right-4 z-[60] max-w-[calc(100vw-2rem)] text-xs text-emerald-300 bg-emerald-950/90 backdrop-blur border border-emerald-500/40 rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-lg shadow-emerald-950/40">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{addedToast}</span>
-          </div>
+          </div>,
+          document.body
+        )}
+
+        {foodSaveError && typeof document !== 'undefined' && createPortal(
+          <div role="alert" className="fixed bottom-24 sm:bottom-6 right-4 z-[60] max-w-[calc(100vw-2rem)] text-xs text-red-300 bg-red-950/90 backdrop-blur border border-red-500/40 rounded-2xl px-3.5 py-2.5 shadow-lg shadow-red-950/40">
+            {foodSaveError}
+          </div>,
+          document.body
         )}
 
         {aiError && (
@@ -1547,10 +1608,24 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          const calc = logCatalogItem(row.item, row.unit, row.quantity, row.size);
-                          showToast(`Added ${row.item.name} (${calc.calories} kcal)`);
-                          setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
+                        onClick={async () => {
+                          setFoodSaveError(null);
+                          try {
+                            const calc = await logCatalogItem(row.item, row.unit, row.quantity, row.size);
+                            showToast(`Added ${row.item.name} (${calc.calories} kcal)`);
+                            setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
+                            if (detectedPlateRows.length === 1) {
+                              setAiImagePreview(null);
+                              setAiImageBase64(null);
+                              setAiImageMime(null);
+                              setPhotoHint('');
+                              setSearchQuery('');
+                            }
+                          } catch (err) {
+                            showFoodSaveError(
+                              err instanceof Error ? err.message : 'Could not save the food entry.'
+                            );
+                          }
                         }}
                         className="min-h-[38px] px-3 py-1 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-500 whitespace-nowrap"
                       >
