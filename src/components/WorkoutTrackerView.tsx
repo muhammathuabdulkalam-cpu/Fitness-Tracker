@@ -248,6 +248,16 @@ function normalizeExerciseKey(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+const CALENDAR_MUSCLE_CODE: Record<CanonicalMuscleKey, string> = {
+  chest: 'Ch',
+  back: 'Bk',
+  shoulders: 'Sh',
+  arms: 'Ar',
+  legs: 'Lg',
+  core: 'Cr',
+  cardio: 'Cd',
+};
+
 export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   selectedDate,
   profile,
@@ -3202,7 +3212,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
               <div className="grid grid-cols-7 gap-1">
                 {monthData.cells.map((cell, idx) => {
                   if (!cell) {
-                    return <div key={`empty-${idx}`} className="h-10 rounded-lg bg-transparent" />;
+                    return <div key={`empty-${idx}`} className="min-h-[50px] rounded-lg bg-transparent" />;
                   }
                   const st = monthData.byDateStats.get(cell.iso);
                   const isInspected = cell.iso === inspectedRecordDate;
@@ -3211,7 +3221,12 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                       key={cell.iso}
                       type="button"
                       onClick={() => setInspectedRecordDate(cell.iso)}
-                      className={`h-10 p-1 rounded-lg border flex flex-col items-center justify-between transition-colors ${
+                      title={
+                        st
+                          ? `${cell.iso}: ${st.muscles.map((mk) => MUSCLE_THEMES[mk].shortLabel).join(' + ')} (${st.reps} reps)`
+                          : cell.iso
+                      }
+                      className={`min-h-[50px] p-1 rounded-lg border flex flex-col items-center justify-between transition-colors overflow-hidden ${
                         isInspected
                           ? 'border-red-500 bg-red-600/20'
                           : st
@@ -3224,15 +3239,26 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                       </span>
                       {st ? (
                         <div className="flex flex-col items-center gap-0.5 w-full">
-                          <div className="flex items-center justify-center gap-0.5">
-                            {st.muscles.slice(0, 3).map((mk) => (
+                          <div className="flex items-center justify-center flex-wrap gap-0.5 leading-none max-w-full">
+                            {st.muscles.slice(0, 2).map((mk, mIdx) => (
                               <span
                                 key={mk}
-                                className={`w-1.5 h-1.5 rounded-full ${MUSCLE_THEMES[mk].dotClass}`}
-                              />
+                                style={{ color: MUSCLE_THEMES[mk].accentHex }}
+                                className="text-[8.5px] font-extrabold tracking-tight"
+                              >
+                                {st.muscles.length === 1
+                                  ? MUSCLE_THEMES[mk].shortLabel.slice(0, 4)
+                                  : CALENDAR_MUSCLE_CODE[mk]}
+                                {mIdx === 0 && st.muscles.length > 1 ? '+' : ''}
+                              </span>
                             ))}
+                            {st.muscles.length > 2 && (
+                              <span className="text-[8px] font-bold text-zinc-300">
+                                +{st.muscles.length - 2}
+                              </span>
+                            )}
                           </div>
-                          <span className="text-[8px] font-mono text-red-400 leading-none truncate max-w-full">
+                          <span className="text-[8px] font-mono text-zinc-300 leading-none truncate max-w-full">
                             {st.reps}r
                           </span>
                         </div>
@@ -3242,6 +3268,16 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                     </button>
                   );
                 })}
+              </div>
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[8.5px] text-zinc-400">
+                {MUSCLE_ORDER.map((mk) => (
+                  <span key={mk} className="inline-flex items-center gap-0.5">
+                    <span className="font-bold" style={{ color: MUSCLE_THEMES[mk].accentHex }}>
+                      {CALENDAR_MUSCLE_CODE[mk]}
+                    </span>
+                    <span>{MUSCLE_THEMES[mk].shortLabel}</span>
+                  </span>
+                ))}
               </div>
             </div>
 

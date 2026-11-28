@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Dumbbell,
@@ -60,6 +60,8 @@ export default function App() {
   const [hasVisitedSteps, setHasVisitedSteps] = useState(false);
   const [weightInitialSubTab, setWeightInitialSubTab] = useState<'weight' | 'cult' | 'photos'>('weight');
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
+  const dateStripRef = useRef<HTMLDivElement | null>(null);
+  const activeDateBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Collect all dates that contain saved user logs for Calendar Picker red indicators
   const activeDates = useMemo(() => {
@@ -96,6 +98,21 @@ export default function App() {
     const anchor = new Date(y || new Date().getFullYear(), (m || 1) - 1, d || 1);
     return getRecentDates(7, anchor);
   }, [selectedDate]);
+
+  // Keep active / current date visible in the horizontal date strip instead of starting scrolled far left
+  useLayoutEffect(() => {
+    const syncDateStripScroll = () => {
+      const container = dateStripRef.current;
+      const activeBtn = activeDateBtnRef.current;
+      if (!container || !activeBtn) return;
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const desiredLeft = activeBtn.offsetLeft + activeBtn.offsetWidth - container.clientWidth + 6;
+      container.scrollLeft = Math.max(0, Math.min(maxScroll, desiredLeft));
+    };
+    syncDateStripScroll();
+    window.addEventListener('resize', syncDateStripScroll);
+    return () => window.removeEventListener('resize', syncDateStripScroll);
+  }, [selectedDate, stripDates, store.authReady, store.user]);
 
   // Live selected-date context for AfzyFIt AI Coach Chatbot
   const chatContext = useMemo(() => {
@@ -322,7 +339,8 @@ export default function App() {
               />
 
               <div
-                className="flex-1 flex items-center justify-between sm:justify-start gap-1 overflow-x-auto no-scrollbar"
+                ref={dateStripRef}
+                className="flex-1 flex items-center justify-start gap-1 overflow-x-auto no-scrollbar"
                 role="group"
                 aria-label="Select date"
               >
@@ -333,11 +351,12 @@ export default function App() {
                   return (
                     <button
                       key={iso}
+                      ref={active ? activeDateBtnRef : undefined}
                       type="button"
                       onClick={() => setSelectedDate(iso)}
                       aria-label={`Select date ${iso}`}
                       aria-pressed={active}
-                      className={`relative isolate min-h-[42px] min-w-[42px] px-2 py-1 text-xs font-mono tabular-nums rounded-2xl transition-colors whitespace-nowrap shrink-0 flex flex-col items-center justify-center ${
+                      className={`relative isolate min-h-[40px] min-w-[38px] sm:min-w-[42px] px-1.5 sm:px-2 py-1 text-xs font-mono tabular-nums rounded-2xl transition-colors whitespace-nowrap shrink-0 flex flex-col items-center justify-center ${
                         active ? 'text-white font-bold' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
