@@ -31,6 +31,7 @@ import {
   getAvailableUnitsForFood,
   getUnitGramWeight,
   round1,
+  supportsPortionSize,
   UNIT_LABELS,
 } from '../utils/fitnessMath';
 import { readApiResponse } from '../utils/apiResponse';
@@ -364,7 +365,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   );
 
   const parsedQty = Math.max(0, Number(quantityStr) || 0);
-  const sizeMultiplier = getSizeMultiplier(portionSize);
+  const showActivePortionSizes = activeFood ? supportsPortionSize(activeFood.name, unit) : false;
+  const effectivePortionSize: PortionSize = showActivePortionSizes ? portionSize : 'medium';
+  const sizeMultiplier = getSizeMultiplier(effectivePortionSize);
 
   const liveCalc = useMemo(() => {
     if (!activeFood) {
@@ -380,7 +383,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const detectedPlateTotals = useMemo(() => {
     return detectedPlateRows.reduce(
       (acc, row) => {
-        const mult = getSizeMultiplier(row.size);
+        const appliedSize: PortionSize = supportsPortionSize(row.item.name, row.unit) ? row.size : 'medium';
+        const mult = getSizeMultiplier(appliedSize);
         const calc = calculateFoodNutrition(
           row.item.per100g,
           scaleUnitWeights(row.item.unitWeights, mult),
@@ -432,12 +436,13 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     logQty: number,
     size: PortionSize = 'medium'
   ) => {
-    const mult = getSizeMultiplier(size);
+    const appliedSize: PortionSize = supportsPortionSize(food.name, logUnit) ? size : 'medium';
+    const mult = getSizeMultiplier(appliedSize);
     const scaledWeights = scaleUnitWeights(food.unitWeights, mult);
     const isExactWeightUnit = logUnit === 'g' || logUnit === 'kg' || logUnit === 'oz' || logUnit === 'lb' || logUnit === 'ml';
     const finalQty = isExactWeightUnit ? round1(logQty * mult) : logQty;
     const calc = calculateFoodNutrition(food.per100g, scaledWeights, logUnit, finalQty);
-    const sizeLabel = size === 'medium' ? '' : ` (${size === 'small' ? 'Small' : 'Large'})`;
+    const sizeLabel = appliedSize === 'medium' ? '' : ` (${appliedSize === 'small' ? 'Small' : 'Large'})`;
 
     const entry: FoodLogEntry = {
       id: `food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -464,7 +469,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
   const handleLogActiveFood = () => {
     if (!activeFood || parsedQty <= 0) return;
-    const calc = logCatalogItem(activeFood, unit, parsedQty, portionSize);
+    const calc = logCatalogItem(activeFood, unit, parsedQty, effectivePortionSize);
     const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
     showToast(`Added ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
     setActiveFood(null);
@@ -747,7 +752,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       return;
     }
 
-    const mult = getSizeMultiplier(manualSize);
+    const effectiveManualSize: PortionSize = supportsPortionSize(trimmedName) ? manualSize : 'medium';
+    const mult = getSizeMultiplier(effectiveManualSize);
     const servingG = Math.max(1, round1((Number(customServingGrams) || 100) * mult));
     const proVal = Math.max(0, Number(customPro) || 0);
     const carbVal = Math.max(0, Number(customCarb) || 0);
@@ -768,7 +774,10 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         fat: round1(scaledFat * factor),
         fiber: round1(scaledFiber * factor),
       };
-      const sizeLabel = manualSize === 'medium' ? '' : ` (${manualSize === 'small' ? 'Small' : 'Large'})`;
+      const sizeLabel =
+        effectiveManualSize === 'medium'
+          ? ''
+          : ` (${effectiveManualSize === 'small' ? 'Small' : 'Large'})`;
       const entry: FoodLogEntry = {
         id: `manual-food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         date: selectedDate,
@@ -884,7 +893,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           <div>
             <h2 className="text-base sm:text-lg font-bold text-white">Log Food &amp; Auto-Count Calories</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Upload a photo, snap live camera, search any dish (with Small/Medium/Large), or enter manually
+              Upload a photo, snap live camera, search any dish, or enter manually
             </p>
           </div>
           {aiProviderBadge && (
@@ -1203,7 +1212,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                           <span className="text-xs font-mono tabular-nums font-bold text-white block">
                             {food.per100g.calories} kcal
                           </span>
-                          <span className="text-[10px] text-red-400 font-semibold">Pick size &amp; qty</span>
+                          <span className="text-[10px] text-red-400 font-semibold">Pick unit &amp; qty</span>
                         </div>
                       </button>
                     ))}
@@ -1242,9 +1251,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               </div>
 
-              {manualMode === 'direct' && (
+              {manualMode === 'direct' && supportsPortionSize(customName) && (
                 <div>
-                  <span className="block text-[11px] font-medium text-zinc-400 mb-1">Serving Size</span>
+                  <span className="block text-[11px] font-medium text-zinc-400 mb-1">Serving Size (Dosa / Poori / Chapathi)</span>
                   <div className="grid grid-cols-3 gap-1.5">
                     {SIZE_OPTIONS.map((opt) => (
                       <button
@@ -1454,7 +1463,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded-2xl overflow-hidden bg-[#18181E]">
               {detectedPlateRows.map((row, idx) => {
                 const rowUnits = getAvailableUnitsForFood(row.item);
-                const mult = getSizeMultiplier(row.size);
+                const rowSupportsSize = supportsPortionSize(row.item.name, row.unit);
+                const effectiveRowSize: PortionSize = rowSupportsSize ? row.size : 'medium';
+                const mult = getSizeMultiplier(effectiveRowSize);
                 const rowCalc = calculateFoodNutrition(
                   row.item.per100g,
                   scaleUnitWeights(row.item.unitWeights, mult),
@@ -1483,21 +1494,23 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <select
-                        aria-label={`Size for ${row.item.name}`}
-                        value={row.size}
-                        onChange={(e) => {
-                          const nextSize = e.target.value as PortionSize;
-                          setDetectedPlateRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, size: nextSize } : r))
-                          );
-                        }}
-                        className="min-h-[38px] px-1.5 py-1 text-xs bg-[#09090B] text-zinc-200 border border-white/10 rounded-xl"
-                      >
-                        <option value="small">Small</option>
-                        <option value="medium">Med</option>
-                        <option value="large">Large</option>
-                      </select>
+                      {rowSupportsSize && (
+                        <select
+                          aria-label={`Size for ${row.item.name}`}
+                          value={row.size}
+                          onChange={(e) => {
+                            const nextSize = e.target.value as PortionSize;
+                            setDetectedPlateRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, size: nextSize } : r))
+                            );
+                          }}
+                          className="min-h-[38px] px-1.5 py-1 text-xs bg-[#09090B] text-zinc-200 border border-white/10 rounded-xl"
+                        >
+                          <option value="small">Small</option>
+                          <option value="medium">Med</option>
+                          <option value="large">Large</option>
+                        </select>
+                      )}
                       <input
                         type="number"
                         step="any"
@@ -1824,7 +1837,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 <div className="flex items-baseline justify-between gap-2">
                   <div>
                     <motion.p
-                      key={`${liveCalc.calories}-${unit}-${parsedQty}-${portionSize}`}
+                      key={`${liveCalc.calories}-${unit}-${parsedQty}-${effectivePortionSize}`}
                       initial={{ scale: 0.94 }}
                       animate={{ scale: 1 }}
                       transition={{ duration: 0.14 }}
@@ -1835,12 +1848,14 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       <span className="text-sm font-semibold text-red-400">kcal</span>
                     </motion.p>
                     <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-                      1 {portionSize} {unit} = {round1(getUnitGramWeight(unit, activeFood.unitWeights) * sizeMultiplier).toLocaleString()}g · Total:{' '}
+                      1 {showActivePortionSizes ? `${effectivePortionSize} ` : ''}
+                      {unit} = {round1(getUnitGramWeight(unit, activeFood.unitWeights) * sizeMultiplier).toLocaleString()}g · Total:{' '}
                       <strong className="text-zinc-200">{liveCalc.gramsEquivalent.toLocaleString()} g</strong>
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-xl bg-[#09090B] border border-white/10 text-xs font-mono tabular-nums text-zinc-200">
-                    {parsedQty} {unit} · {portionSize}
+                    {parsedQty} {unit}
+                    {showActivePortionSizes ? ` · ${effectivePortionSize}` : ''}
                   </span>
                 </div>
 
@@ -1872,31 +1887,33 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               </div>
 
-              {/* Small / Medium / Large Portion Size Selector */}
-              <div className="space-y-1.5">
-                <span className="block text-xs font-semibold text-zinc-300">
-                  Size (e.g. Small / Medium / Large dosa or poori)
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {SIZE_OPTIONS.map((opt) => {
-                    const active = portionSize === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setPortionSize(opt.id)}
-                        className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                          active
-                            ? 'bg-red-600 text-white border-red-500'
-                            : 'bg-[#18181E] text-zinc-300 border-white/10 hover:border-red-500/40'
-                        }`}
-                      >
-                        {opt.label} <span className="opacity-75 font-mono">({opt.multiplier}×)</span>
-                      </button>
-                    );
-                  })}
+              {/* Small / Medium / Large Portion Size Selector (only for breads/discrete tiffin items like dosa, poori, chapathi) */}
+              {showActivePortionSizes && (
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-zinc-300">
+                    Size (Small / Medium / Large)
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {SIZE_OPTIONS.map((opt) => {
+                      const active = portionSize === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPortionSize(opt.id)}
+                          className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'bg-red-600 text-white border-red-500'
+                              : 'bg-[#18181E] text-zinc-300 border-white/10 hover:border-red-500/40'
+                          }`}
+                        >
+                          {opt.label} <span className="opacity-75 font-mono">({opt.multiplier}×)</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -2026,7 +2043,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 className="w-full min-h-[50px] py-3 px-4 text-sm font-bold bg-red-600 text-white rounded-2xl hover:bg-red-500 disabled:opacity-40 transition-colors flex items-center justify-center gap-2"
               >
                 <Plus className="w-4 h-4" />
-                Add {parsedQty} {unit} ({portionSize}) to {MEALS.find((m) => m.id === selectedMeal)?.label} · {liveCalc.calories} kcal
+                Add {parsedQty} {unit}
+                {showActivePortionSizes ? ` (${effectivePortionSize})` : ''} to {MEALS.find((m) => m.id === selectedMeal)?.label} · {liveCalc.calories} kcal
               </motion.button>
             </motion.section>
           </div>

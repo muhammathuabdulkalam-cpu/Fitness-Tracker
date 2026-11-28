@@ -432,6 +432,7 @@ export default function App() {
                       profile={store.state.profile}
                       allExercises={store.allExercises}
                       routines={store.state.routines}
+                      workoutsByDate={store.state.workoutsByDate}
                       workoutForDate={store.state.workoutsByDate[selectedDate]}
                       onSaveWorkout={store.saveWorkoutForDate}
                       onSaveRoutine={store.saveRoutine}

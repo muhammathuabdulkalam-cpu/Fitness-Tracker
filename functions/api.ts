@@ -791,6 +791,170 @@ Return ONLY raw JSON (no markdown fences) matching:
     }
   });
 
+  // 5. AI Exercise Finder & Full Workout Builder
+  app.post('/api/ai/workout', async (req, res) => {
+    try {
+      const { mode, query, profile } = req.body ?? {};
+      if (!query || typeof query !== 'string' || !query.trim()) {
+        return res.status(400).json({ error: 'Enter an exercise or workout goal to search with AI.' });
+      }
+      const cleanMode = mode === 'generate' ? 'generate' : 'find';
+      const weightKg = Number(profile?.currentWeightKg) || 70;
+      const goalWeightKg = Number(profile?.goalWeightKg) || weightKg;
+
+      const prompt =
+        cleanMode === 'find'
+          ? `You are AfzyFIt's certified strength & conditioning specialist.
+Search/find exercises matching: "${query.trim()}".
+User body weight: ${weightKg} kg, goal weight: ${goalWeightKg} kg.
+Return 1 to 6 matching exercises with accurate Compendium MET, realistic target sets/reps/weight (or durationMin for cardio/HIIT), and crisp 1-line form cues.
+CRITICAL: Return ONLY valid JSON (no markdown fences):
+{
+  "exercises": [
+    {
+      "name": "Incline Smith Machine Press",
+      "muscleGroup": "Chest",
+      "category": "strength",
+      "met": 5.5,
+      "defaultSets": 3,
+      "defaultReps": 10,
+      "defaultWeightKg": 40,
+      "defaultDurationMin": 0,
+      "formTip": "Keep scapulae retracted and lower to upper chest."
+    }
+  ]
+}
+Category MUST be one of: "strength", "cardio", "core", "hiit". For cardio/hiit set defaultSets=1, defaultReps=1, and positive defaultDurationMin (e.g. 20).`
+          : `You are AfzyFIt's certified strength & conditioning coach.
+Design a complete, effective single-day workout plan for: "${query.trim()}".
+User stats: Age ${profile?.age ?? 25}, ${profile?.gender ?? 'male'}, Weight ${weightKg} kg, Goal ${goalWeightKg} kg.
+Include 4 to 7 exercises ordered logically (compound first, isolation/core/cardio finisher after).
+CRITICAL: Return ONLY valid JSON (no markdown fences):
+{
+  "routineName": "Short 3-6 word split name",
+  "focus": "Primary muscles or goal",
+  "exercises": [
+    {
+      "name": "Barbell Bench Press",
+      "muscleGroup": "Chest",
+      "category": "strength",
+      "met": 6.0,
+      "defaultSets": 4,
+      "defaultReps": 10,
+      "defaultWeightKg": 50,
+      "defaultDurationMin": 0,
+      "formTip": "Control 2s eccentric, drive feet into floor."
+    }
+  ]
+}`;
+
+      const out = await runUnifiedAI({
+        prompt,
+        jsonMode: true,
+      });
+
+      const parsed = safeParseJson<{
+        routineName?: string;
+        focus?: string;
+        exercises?: unknown[];
+      }>(out.text, { exercises: [] });
+
+      return res.json({
+        routineName: typeof parsed.routineName === 'string' ? parsed.routineName : 'AI Custom Split',
+        focus: typeof parsed.focus === 'string' ? parsed.focus : 'AI Generated',
+        exercises: Array.isArray(parsed.exercises) ? parsed.exercises : [],
+        provider: out.provider,
+        model: out.modelUsed,
+      });
+    } catch (err) {
+      const formatted = formatAIError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // 6. AI Workout Calorie Burn Analyzer (verifies exact calories burned per exercise before adding to dashboard)
+  app.post('/api/ai/analyze-workout-burn', async (req, res) => {
+    try {
+      const { date, profile, exercises } = req.body ?? {};
+      if (!Array.isArray(exercises) || exercises.length === 0) {
+        return res.status(400).json({ error: 'No completed exercises provided for calorie burn analysis.' });
+      }
+
+      const weightKg = Number(profile?.currentWeightKg) || 70;
+      const age = Number(profile?.age) || 26;
+      const gender = profile?.gender || 'male';
+      const heightCm = Number(profile?.heightCm) || 170;
+
+      const summaryList = exercises.slice(0, 30).map((ex: Record<string, unknown>) => ({
+        id: String(ex.id ?? ''),
+        name: String(ex.name ?? 'Exercise'),
+        muscleGroup: String(ex.muscleGroup ?? 'General'),
+        category: String(ex.category ?? 'strength'),
+        met: Number(ex.met) || 5,
+        completedSets: Number(ex.completedSets) || 0,
+        totalReps: Number(ex.totalReps) || 0,
+        volumeKg: Number(ex.volumeKg) || 0,
+        durationMin: Number(ex.durationMin) || 0,
+      }));
+
+      const prompt = `You are AfzyFIt's exercise physiology & metabolic expenditure engine.
+Compute realistic active + EPOC calories burned for each completed exercise on ${date || 'today'} for this athlete:
+- Weight: ${weightKg} kg, Height: ${heightCm} cm, Age: ${age}, Gender: ${gender}.
+Exercises logged:
+${JSON.stringify(summaryList, null, 2)}
+
+Rules:
+- Use Compendium of Physical Activities MET * 3.5 * weightKg / 200 * active+recovery minutes + mechanical load factor (tonnage).
+- If completedSets <= 0 and durationMin <= 0, caloriesBurned MUST be 0.
+- Keep calories realistic (strength exercise of 3-4 sets usually ~35 to 110 kcal depending on load & muscle mass; heavy deadlifts/squats higher than bicep curls; cardio matches duration & MET).
+- Provide a brief 1-line physiological reasoning per item.
+
+CRITICAL: Return ONLY valid raw JSON (no markdown fences):
+{
+  "items": [
+    {
+      "id": "exact-exercise-id-from-input",
+      "caloriesBurned": 84,
+      "met": 6.0,
+      "reasoning": "4x10 Bench @ 60kg (~6.5m TUT+rest + EPOC)"
+    }
+  ],
+  "summaryNote": "1-sentence workout metabolic verdict"
+}`;
+
+      const out = await runUnifiedAI({
+        prompt,
+        jsonMode: true,
+      });
+
+      const parsed = safeParseJson<{
+        items?: Array<{ id?: string; caloriesBurned?: number; met?: number; reasoning?: string }>;
+        summaryNote?: string;
+      }>(out.text, { items: [] });
+
+      const items = Array.isArray(parsed.items)
+        ? parsed.items.map((item) => ({
+            id: String(item.id ?? ''),
+            caloriesBurned: Math.max(0, Math.round(Number(item.caloriesBurned) || 0)),
+            met: Number(item.met) > 0 ? Number(item.met) : undefined,
+            reasoning: typeof item.reasoning === 'string' ? item.reasoning : '',
+          }))
+        : [];
+
+      const totalCaloriesBurned = items.reduce((sum, i) => sum + i.caloriesBurned, 0);
+      return res.json({
+        items,
+        totalCaloriesBurned,
+        summaryNote: typeof parsed.summaryNote === 'string' ? parsed.summaryNote : '',
+        provider: out.provider,
+        model: out.modelUsed,
+      });
+    } catch (err) {
+      const formatted = formatAIError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'AfzyFit API route not found. Check the backend deployment.' });
   });

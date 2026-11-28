@@ -128,8 +128,15 @@ export interface WorkoutExerciseLog {
   muscleGroup: string;
   category: ExerciseCategory;
   met: number;
+  imageUrl?: string;
   sets: WorkoutSet[];
+  aiBurnStatus?: 'pending' | 'analyzed';
+  aiCaloriesBurned?: number;
+  aiAnalysisNote?: string;
+  aiProviderLabel?: string;
 }
+
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
 export interface WorkoutRoutine {
   id: string;

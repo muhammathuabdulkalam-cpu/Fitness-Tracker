@@ -306,6 +306,18 @@ export function calculateExerciseCalories(
     };
   }
 
+  if (exercise.aiBurnStatus === 'pending') {
+    return {
+      completedSets,
+      totalReps: completed.reduce((sum, s) => sum + Math.max(0, s.reps), 0),
+      volumeKg: Math.round(
+        completed.reduce((sum, s) => sum + Math.max(0, s.reps) * Math.max(0, s.weightKg), 0)
+      ),
+      estimatedMinutes: 0,
+      caloriesBurned: 0,
+    };
+  }
+
   let totalReps = 0;
   let volumeKg = 0;
   let estimatedMinutes = 0;
@@ -315,6 +327,19 @@ export function calculateExerciseCalories(
       const mins = set.durationMin && set.durationMin > 0 ? set.durationMin : Math.max(1, set.reps * 0.5);
       estimatedMinutes += mins;
       totalReps += set.reps || 0;
+    }
+    if (
+      exercise.aiBurnStatus === 'analyzed' &&
+      typeof exercise.aiCaloriesBurned === 'number' &&
+      Number.isFinite(exercise.aiCaloriesBurned)
+    ) {
+      return {
+        completedSets,
+        totalReps,
+        volumeKg: 0,
+        estimatedMinutes: round1(estimatedMinutes),
+        caloriesBurned: Math.max(0, Math.round(exercise.aiCaloriesBurned)),
+      };
     }
     const kcalPerMin = (exercise.met * 3.5 * safeBodyWeight) / 200;
     return {
@@ -335,6 +360,20 @@ export function calculateExerciseCalories(
     // Active set duration (~4 sec/rep) + elevated EPOC/rest window (1.15 min/set)
     const setMinutes = (reps * 4) / 60 + 1.15;
     estimatedMinutes += setMinutes;
+  }
+
+  if (
+    exercise.aiBurnStatus === 'analyzed' &&
+    typeof exercise.aiCaloriesBurned === 'number' &&
+    Number.isFinite(exercise.aiCaloriesBurned)
+  ) {
+    return {
+      completedSets,
+      totalReps,
+      volumeKg: Math.round(volumeKg),
+      estimatedMinutes: round1(estimatedMinutes),
+      caloriesBurned: Math.max(0, Math.round(exercise.aiCaloriesBurned)),
+    };
   }
 
   const kcalPerMin = (exercise.met * 3.5 * safeBodyWeight) / 200;
@@ -404,4 +443,20 @@ export function getRecentDates(days = 7, anchorDate = new Date()): string[] {
     result.push(formatDateISO(dt));
   }
   return result;
+}
+
+const PORTION_SIZE_FOOD_PATTERN =
+  /\b(dosa|poori|puri|chapati|chapathi|roti|phulka|pulka|paratha|parotta|naan|kulcha|bhakri|thepla|bhatura|bhatoora|idli|vada|uttapam|uthappam|appam|pesarattu|adai|pancake|crepe|tortilla|pita|samosa|kachori|burger|pizza|sandwich)\b/i;
+
+/**
+ * Small / Medium / Large portion scaling applies only to discrete foods whose piece/plate size
+ * naturally varies (e.g. Dosa, Poori, Chapati, Phulka, Roti, Paratha, Idli, Vada), and only
+ * when logged by discrete unit ('piece', 'plate', 'slice') or unspecified in manual dish entry.
+ */
+export function supportsPortionSize(foodName: string, unit?: FoodUnit): boolean {
+  if (!PORTION_SIZE_FOOD_PATTERN.test(foodName || '')) {
+    return false;
+  }
+  if (!unit) return true;
+  return unit === 'piece' || unit === 'plate' || unit === 'slice';
 }

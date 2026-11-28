@@ -10,6 +10,7 @@ import {
   calculateStrideLengthMeters,
   calculateTDEE,
   calculateWorkoutTotals,
+  supportsPortionSize,
 } from './fitnessMath';
 import type { UserProfile, WorkoutExerciseLog } from '../types/fitness';
 
@@ -132,4 +133,39 @@ test('calculateExerciseCalories and calculateWorkoutTotals compute exact volume 
   assert.equal(totals.totalSets, 5);
   assert.equal(totals.totalVolumeKg, 1720);
   assert.equal(totals.caloriesBurned, benchStats.caloriesBurned + cardioStats.caloriesBurned);
+});
+
+test('supportsPortionSize restricts Small/Medium/Large to matching discrete foods', () => {
+  assert.equal(supportsPortionSize('Plain Dosa', 'piece'), true);
+  assert.equal(supportsPortionSize('Poori / Puri (Fried Whole Wheat)', 'piece'), true);
+  assert.equal(supportsPortionSize('Whole Wheat Roti / Chapati', 'piece'), true);
+  assert.equal(supportsPortionSize('Homemade Phulka', undefined), true);
+  assert.equal(supportsPortionSize('Plain Dosa', 'g'), false);
+  assert.equal(supportsPortionSize('Black Coffee (No Sugar)', 'cup'), false);
+  assert.equal(supportsPortionSize('Rolled Oats (Dry)', 'bowl'), false);
+  assert.equal(supportsPortionSize('Boiled Whole Egg', 'piece'), false);
+  assert.equal(supportsPortionSize('Whey Protein Isolate / Blend', 'scoop'), false);
+});
+
+test('calculateExerciseCalories withholds pending AI burn and honors AI analyzed burn', () => {
+  const pendingEx: WorkoutExerciseLog = {
+    id: 'ex-p',
+    exerciseId: 'barbell-bench',
+    name: 'Barbell Bench Press',
+    muscleGroup: 'Chest',
+    category: 'strength',
+    met: 6.0,
+    aiBurnStatus: 'pending',
+    sets: [{ id: 's1', reps: 10, weightKg: 60, completed: true }],
+  };
+  const pendingStats = calculateExerciseCalories(pendingEx, 80);
+  assert.equal(pendingStats.caloriesBurned, 0);
+
+  const analyzedEx: WorkoutExerciseLog = {
+    ...pendingEx,
+    aiBurnStatus: 'analyzed',
+    aiCaloriesBurned: 92,
+  };
+  const analyzedStats = calculateExerciseCalories(analyzedEx, 80);
+  assert.equal(analyzedStats.caloriesBurned, 92);
 });

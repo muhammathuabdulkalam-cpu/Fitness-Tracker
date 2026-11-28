@@ -84,6 +84,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     dayWorkout?.exercises ?? [],
     profile.currentWeightKg
   );
+  const hasPendingGymAI = Boolean(
+    dayWorkout?.exercises.some(
+      (ex) => ex.aiBurnStatus === 'pending' && ex.sets.some((s) => s.completed)
+    )
+  );
 
   const combinedBurnedKcal = stepMetrics.caloriesBurned + workoutTotals.caloriesBurned;
   const remainingIntakeKcal = targets.targetCalories - caloriesEaten;
@@ -284,6 +289,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </p>
               <p className="text-[10.5px] font-mono tabular-nums text-red-400 mt-0.5 truncate">
                 Steps {stepMetrics.caloriesBurned} + Gym {workoutTotals.caloriesBurned}
+                {hasPendingGymAI ? ' (AI pending)' : ''}
               </p>
             </div>
 
