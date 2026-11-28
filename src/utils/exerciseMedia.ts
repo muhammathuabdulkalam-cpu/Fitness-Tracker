@@ -1,5 +1,153 @@
 import type { ExerciseCategory } from '../types/fitness';
 
+export type CanonicalMuscleKey =
+  | 'chest'
+  | 'back'
+  | 'shoulders'
+  | 'arms'
+  | 'legs'
+  | 'core'
+  | 'cardio';
+
+export interface MuscleThemeConfig {
+  key: CanonicalMuscleKey;
+  label: string;
+  shortLabel: string;
+  accentHex: string;
+  glowRgba: string;
+  badgeBgHex: string;
+  borderLeftClass: string;
+  pillClass: string;
+  activeTabClass: string;
+  dotClass: string;
+  cardBgClass: string;
+}
+
+export const MUSCLE_THEMES: Record<CanonicalMuscleKey, MuscleThemeConfig> = {
+  chest: {
+    key: 'chest',
+    label: 'Chest',
+    shortLabel: 'Chest',
+    accentHex: '#EF4444',
+    glowRgba: 'rgba(239,68,68,0.28)',
+    badgeBgHex: '#450A0A',
+    borderLeftClass: 'border-l-red-500',
+    pillClass: 'bg-red-500/15 text-red-300 border-red-500/40',
+    activeTabClass: 'bg-red-500/20 text-red-200 border-red-500',
+    dotClass: 'bg-red-500',
+    cardBgClass: 'bg-red-950/20 border-red-500/30',
+  },
+  back: {
+    key: 'back',
+    label: 'Back',
+    shortLabel: 'Back',
+    accentHex: '#38BDF8',
+    glowRgba: 'rgba(56,189,248,0.26)',
+    badgeBgHex: '#082F49',
+    borderLeftClass: 'border-l-sky-400',
+    pillClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+    activeTabClass: 'bg-sky-500/20 text-sky-200 border-sky-400',
+    dotClass: 'bg-sky-400',
+    cardBgClass: 'bg-sky-950/20 border-sky-500/30',
+  },
+  shoulders: {
+    key: 'shoulders',
+    label: 'Shoulders',
+    shortLabel: 'Shoulders',
+    accentHex: '#F59E0B',
+    glowRgba: 'rgba(245,158,11,0.26)',
+    badgeBgHex: '#451A03',
+    borderLeftClass: 'border-l-amber-400',
+    pillClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+    activeTabClass: 'bg-amber-500/20 text-amber-200 border-amber-400',
+    dotClass: 'bg-amber-400',
+    cardBgClass: 'bg-amber-950/20 border-amber-500/30',
+  },
+  arms: {
+    key: 'arms',
+    label: 'Arms (Bi & Tri)',
+    shortLabel: 'Arms',
+    accentHex: '#A855F7',
+    glowRgba: 'rgba(168,85,247,0.26)',
+    badgeBgHex: '#3B0764',
+    borderLeftClass: 'border-l-violet-400',
+    pillClass: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
+    activeTabClass: 'bg-violet-500/20 text-violet-200 border-violet-400',
+    dotClass: 'bg-violet-400',
+    cardBgClass: 'bg-violet-950/20 border-violet-500/30',
+  },
+  legs: {
+    key: 'legs',
+    label: 'Legs & Glutes',
+    shortLabel: 'Legs',
+    accentHex: '#10B981',
+    glowRgba: 'rgba(16,185,129,0.26)',
+    badgeBgHex: '#022C22',
+    borderLeftClass: 'border-l-emerald-400',
+    pillClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    activeTabClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400',
+    dotClass: 'bg-emerald-400',
+    cardBgClass: 'bg-emerald-950/20 border-emerald-500/30',
+  },
+  core: {
+    key: 'core',
+    label: 'Core & Abs',
+    shortLabel: 'Core',
+    accentHex: '#FB923C',
+    glowRgba: 'rgba(251,146,60,0.26)',
+    badgeBgHex: '#431407',
+    borderLeftClass: 'border-l-orange-400',
+    pillClass: 'bg-orange-500/15 text-orange-300 border-orange-500/35',
+    activeTabClass: 'bg-orange-500/20 text-orange-200 border-orange-400',
+    dotClass: 'bg-orange-400',
+    cardBgClass: 'bg-orange-950/20 border-orange-500/30',
+  },
+  cardio: {
+    key: 'cardio',
+    label: 'Cardio & HIIT',
+    shortLabel: 'Cardio',
+    accentHex: '#22D3EE',
+    glowRgba: 'rgba(34,211,238,0.26)',
+    badgeBgHex: '#083344',
+    borderLeftClass: 'border-l-cyan-400',
+    pillClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+    activeTabClass: 'bg-cyan-500/20 text-cyan-200 border-cyan-400',
+    dotClass: 'bg-cyan-400',
+    cardBgClass: 'bg-cyan-950/20 border-cyan-500/30',
+  },
+};
+
+export const MUSCLE_ORDER: CanonicalMuscleKey[] = [
+  'chest',
+  'back',
+  'shoulders',
+  'arms',
+  'legs',
+  'core',
+  'cardio',
+];
+
+export function resolveMuscleKey(
+  muscleGroup: string,
+  category?: ExerciseCategory
+): CanonicalMuscleKey {
+  if (category === 'cardio' || category === 'hiit') return 'cardio';
+  if (category === 'core') return 'core';
+  const s = (muscleGroup || '').toLowerCase();
+  if (s.includes('chest') || s.includes('pec')) return 'chest';
+  if (s.includes('back') || s.includes('lat') || s.includes('rear delt') || s.includes('posterior')) return 'back';
+  if (s.includes('shoulder') || s.includes('delt') || s.includes('trap')) return 'shoulders';
+  if (s.includes('bicep') || s.includes('tricep') || s.includes('arm') || s.includes('forearm')) return 'arms';
+  if (s.includes('quad') || s.includes('hamstring') || s.includes('glute') || s.includes('calf') || s.includes('calves') || s.includes('leg')) return 'legs';
+  if (s.includes('core') || s.includes('abs')) return 'core';
+  if (s.includes('cardio') || s.includes('hiit') || s.includes('full body')) return 'cardio';
+  return 'chest';
+}
+
+export function getMuscleTheme(muscleGroup: string, category?: ExerciseCategory): MuscleThemeConfig {
+  return MUSCLE_THEMES[resolveMuscleKey(muscleGroup, category)];
+}
+
 type MotionGlyph =
   | 'bench'
   | 'fly'
@@ -19,19 +167,6 @@ type MotionGlyph =
   | 'treadmill'
   | 'bike'
   | 'hiit';
-
-interface ThemePalette {
-  accent: string;
-  glow: string;
-  badgeBg: string;
-}
-
-const CATEGORY_PALETTES: Record<ExerciseCategory, ThemePalette> = {
-  strength: { accent: '#EF4444', glow: 'rgba(239,68,68,0.28)', badgeBg: '#450A0A' },
-  cardio: { accent: '#38BDF8', glow: 'rgba(56,189,248,0.28)', badgeBg: '#082F49' },
-  core: { accent: '#F59E0B', glow: 'rgba(245,158,11,0.28)', badgeBg: '#451A03' },
-  hiit: { accent: '#A855F7', glow: 'rgba(168,85,247,0.28)', badgeBg: '#3B0764' },
-};
 
 function inferGlyph(name: string, muscleGroup: string, category: ExerciseCategory): MotionGlyph {
   const s = `${name} ${muscleGroup}`.toLowerCase();
@@ -66,9 +201,9 @@ function renderArtworkPaths(glyph: MotionGlyph, accent: string): string {
         <rect x="108" y="88" width="8" height="22" rx="3" fill="#3F3F46"/>
         <line x1="24" y1="42" x2="136" y2="42" stroke="#E4E4E7" stroke-width="4" stroke-linecap="round"/>
         <rect x="18" y="28" width="10" height="28" rx="3" fill="${accent}"/>
-        <rect x="30" y="32" width="7" height="20" rx="2" fill="#DC2626"/>
+        <rect x="30" y="32" width="7" height="20" rx="2" fill="${accent}" opacity="0.8"/>
         <rect x="132" y="28" width="10" height="28" rx="3" fill="${accent}"/>
-        <rect x="123" y="32" width="7" height="20" rx="2" fill="#DC2626"/>
+        <rect x="123" y="32" width="7" height="20" rx="2" fill="${accent}" opacity="0.8"/>
         <circle cx="80" cy="70" r="8" fill="#F4F4F5"/>
         <path d="M58 68 L80 42 L102 68" fill="none" stroke="${accent}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'fly':
@@ -220,22 +355,22 @@ export function buildExerciseSvgDataUrl(
   muscleGroup: string,
   category: ExerciseCategory
 ): string {
-  const palette = CATEGORY_PALETTES[category] ?? CATEGORY_PALETTES.strength;
+  const theme = getMuscleTheme(muscleGroup, category);
   const glyph = inferGlyph(name, muscleGroup, category);
-  const label = (muscleGroup || category).toUpperCase().slice(0, 14);
+  const label = (muscleGroup || theme.shortLabel).toUpperCase().slice(0, 14);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">
     <defs>
       <radialGradient id="g" cx="50%" cy="45%" r="55%">
-        <stop offset="0%" stop-color="${palette.glow}"/>
+        <stop offset="0%" stop-color="${theme.glowRgba}"/>
         <stop offset="100%" stop-color="#09090B" stop-opacity="0"/>
       </radialGradient>
     </defs>
     <rect width="160" height="120" rx="14" fill="#111116"/>
     <rect width="160" height="120" rx="14" fill="url(#g)"/>
     <path d="M0 30 H160 M0 60 H160 M0 90 H160 M40 0 V120 M80 0 V120 M120 0 V120" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="1"/>
-    ${renderArtworkPaths(glyph, palette.accent)}
-    <rect x="8" y="8" width="76" height="16" rx="6" fill="${palette.badgeBg}" stroke="${palette.accent}" stroke-opacity="0.45"/>
-    <text x="46" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="8.5" font-weight="700" fill="#F4F4F5">${label.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>
+    ${renderArtworkPaths(glyph, theme.accentHex)}
+    <rect x="8" y="8" width="80" height="16" rx="6" fill="${theme.badgeBgHex}" stroke="${theme.accentHex}" stroke-opacity="0.55"/>
+    <text x="48" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="8.5" font-weight="700" fill="#F4F4F5">${label.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>
   </svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
