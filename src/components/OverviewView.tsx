@@ -261,7 +261,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const outerR = 64;
   const outerCirc = 2 * Math.PI * outerR;
-  const innerR = 49;
+  const innerR = 55;
   const innerCirc = 2 * Math.PI * innerR;
 
   const macros = [
@@ -340,7 +340,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
                 <span className="text-[10px] font-semibold text-red-400">Steps</span>
                 <span
-                  className="text-[9px] font-bold font-mono tabular-nums text-red-400 leading-tight whitespace-nowrap"
+                  className="text-[8px] font-bold font-mono tabular-nums text-red-400 leading-none whitespace-nowrap"
                   data-testid="overview-ring-steps"
                 >
                   {stepsToday.toLocaleString()} / {profile.dailyStepGoal.toLocaleString()}
