@@ -126,6 +126,12 @@ function clampNum(val: number, min: number, max: number, fallback: number): numb
 function sanitizeProfilePayload(profile: UserProfile): UserProfile {
   const currentWeightKg = clampNum(profile.currentWeightKg, 20, 350, 70);
   const goalWeightKg = clampNum(profile.goalWeightKg, 20, 350, 65);
+  const fitnessGoal =
+    profile.fitnessGoal === 'weight_loss' ||
+    profile.fitnessGoal === 'maintenance' ||
+    profile.fitnessGoal === 'muscle_gain'
+      ? profile.fitnessGoal
+      : undefined;
   const next: UserProfile = {
     name: (profile.name || 'Athlete').trim().slice(0, 100) || 'Athlete',
     age: clampNum(profile.age, 10, 120, 25),
@@ -134,6 +140,7 @@ function sanitizeProfilePayload(profile: UserProfile): UserProfile {
     heightCm: clampNum(profile.heightCm, 80, 260, 170),
     currentWeightKg,
     goalWeightKg,
+    ...(fitnessGoal ? { fitnessGoal } : {}),
     activityLevel:
       profile.activityLevel === 'sedentary' ||
       profile.activityLevel === 'lightly_active' ||
@@ -144,7 +151,8 @@ function sanitizeProfilePayload(profile: UserProfile): UserProfile {
     weeklyPaceKg: normalizeWeeklyPaceForGoal(
       goalWeightKg,
       currentWeightKg,
-      clampNum(profile.weeklyPaceKg, -2, 2, -0.5)
+      clampNum(profile.weeklyPaceKg, -2, 2, -0.5),
+      fitnessGoal
     ),
   };
   if (profile.email !== undefined) {
@@ -283,6 +291,12 @@ export function useFitnessStore() {
                   heightCm: Number(data.heightCm ?? 170),
                   currentWeightKg: Number(data.currentWeightKg ?? 70),
                   goalWeightKg: Number(data.goalWeightKg ?? 65),
+                  fitnessGoal:
+                    data.fitnessGoal === 'weight_loss' ||
+                    data.fitnessGoal === 'maintenance' ||
+                    data.fitnessGoal === 'muscle_gain'
+                      ? data.fitnessGoal
+                      : undefined,
                   activityLevel: data.activityLevel ?? 'moderately_active',
                   dailyStepGoal: Number(data.dailyStepGoal ?? 10000),
                   weeklyPaceKg: Number(data.weeklyPaceKg ?? -0.5),
@@ -327,10 +341,21 @@ export function useFitnessStore() {
       });
 
       watchSubcol('foodLogs', (docs) => {
-        const items: FoodLogEntry[] = docs.map((d) => ({
-          id: String(d.id ?? d._docId),
-          date: String(d.date ?? ''),
-          meal: d.meal as FoodLogEntry['meal'],
+        const items: FoodLogEntry[] = docs.map((d) => {
+          const rawMeal = String(d.meal ?? 'lunch');
+          const meal: FoodLogEntry['meal'] =
+            rawMeal === 'breakfast' ||
+            rawMeal === 'lunch' ||
+            rawMeal === 'evening_snack' ||
+            rawMeal === 'dinner'
+              ? rawMeal
+              : rawMeal === 'morning_snack'
+              ? 'breakfast'
+              : 'lunch';
+          return {
+            id: String(d.id ?? d._docId),
+            date: String(d.date ?? ''),
+            meal,
           foodId: String(d.foodId ?? ''),
           foodName: String(d.foodName ?? ''),
           category: String(d.category ?? 'General'),
@@ -345,7 +370,8 @@ export function useFitnessStore() {
           per100g: d.per100g as FoodLogEntry['per100g'],
           unitWeights: (d.unitWeights ?? {}) as FoodLogEntry['unitWeights'],
           timestamp: String(d.timestamp ?? ''),
-        }));
+        };
+        });
         items.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
         setFoodLogs(items);
       });
@@ -413,18 +439,29 @@ export function useFitnessStore() {
           bmi: typeof d.bmi === 'number' ? d.bmi : undefined,
           healthScore: typeof d.healthScore === 'number' ? d.healthScore : undefined,
           bodyType: typeof d.bodyType === 'string' ? d.bodyType : undefined,
+          healthEvaluation: typeof d.healthEvaluation === 'string' ? d.healthEvaluation : undefined,
           bodyFatPercent: typeof d.bodyFatPercent === 'number' ? d.bodyFatPercent : undefined,
+          fatMassKg: typeof d.fatMassKg === 'number' ? d.fatMassKg : undefined,
           muscleMassKg: typeof d.muscleMassKg === 'number' ? d.muscleMassKg : undefined,
           skeletalMuscleKg: typeof d.skeletalMuscleKg === 'number' ? d.skeletalMuscleKg : undefined,
           leanBodyMassKg: typeof d.leanBodyMassKg === 'number' ? d.leanBodyMassKg : undefined,
           boneMassKg: typeof d.boneMassKg === 'number' ? d.boneMassKg : undefined,
           visceralFat: typeof d.visceralFat === 'number' ? d.visceralFat : undefined,
           subcutaneousFatKg: typeof d.subcutaneousFatKg === 'number' ? d.subcutaneousFatKg : undefined,
+          bodyWaterKg: typeof d.bodyWaterKg === 'number' ? d.bodyWaterKg : undefined,
           bodyWaterPercent: typeof d.bodyWaterPercent === 'number' ? d.bodyWaterPercent : undefined,
+          proteinKg: typeof d.proteinKg === 'number' ? d.proteinKg : undefined,
           proteinPercent: typeof d.proteinPercent === 'number' ? d.proteinPercent : undefined,
+          othersKg: typeof d.othersKg === 'number' ? d.othersKg : undefined,
           bmrKcal: typeof d.bmrKcal === 'number' ? d.bmrKcal : undefined,
           metabolicAge: typeof d.metabolicAge === 'number' ? d.metabolicAge : undefined,
           idealWeightKg: typeof d.idealWeightKg === 'number' ? d.idealWeightKg : undefined,
+          weightControlKg: typeof d.weightControlKg === 'number' ? d.weightControlKg : undefined,
+          fatControlKg: typeof d.fatControlKg === 'number' ? d.fatControlKg : undefined,
+          muscleControlKg: typeof d.muscleControlKg === 'number' ? d.muscleControlKg : undefined,
+          reportTimestamp: typeof d.reportTimestamp === 'string' ? d.reportTimestamp : undefined,
+          reportFingerprint: typeof d.reportFingerprint === 'string' ? d.reportFingerprint : undefined,
+          manualOverride: typeof d.manualOverride === 'boolean' ? d.manualOverride : undefined,
           source: d.source === 'cult_scale' ? 'cult_scale' : 'manual',
           notes: typeof d.notes === 'string' ? d.notes : undefined,
         }));
@@ -437,6 +474,8 @@ export function useFitnessStore() {
           id: String(d.id ?? d._docId),
           analyzedAt: String(d.analyzedAt ?? ''),
           fileName: typeof d.fileName === 'string' ? d.fileName : undefined,
+          reportFingerprint: typeof d.reportFingerprint === 'string' ? d.reportFingerprint : undefined,
+          verified: typeof d.verified === 'boolean' ? d.verified : undefined,
           extractedMetrics: (d.extractedMetrics ?? {}) as CultAnalysisResult['extractedMetrics'],
           summary: String(d.summary ?? ''),
           goalRoadmap: d.goalRoadmap as CultAnalysisResult['goalRoadmap'],
@@ -843,12 +882,26 @@ export function useFitnessStore() {
   );
 
   const addWeightEntry = useCallback(
-    async (entry: WeightEntry) => {
+    async (entry: WeightEntry, options?: { allowOverwriteManual?: boolean }) => {
       if (!user) return;
       const uid = user.uid;
       // Use date as stable ID so logging again on the same day cleanly updates that date's weigh-in
       const id = sanitizeId(`weight-${entry.date}`);
-      const exists = weightEntriesRef.current.some((w) => w.id === id);
+      const existingEntry = weightEntriesRef.current.find((w) => w.id === id);
+      const exists = Boolean(existingEntry);
+
+      // Guard: never overwrite manually corrected values with unverified extracted data
+      if (
+        existingEntry?.manualOverride &&
+        entry.source === 'cult_scale' &&
+        !entry.manualOverride &&
+        !options?.allowOverwriteManual
+      ) {
+        throw new Error(
+          `Measurement for ${entry.date} was manually corrected. Edit it manually or confirm overwrite to replace it.`
+        );
+      }
+
       const path = `users/${uid}/weights/${id}`;
       const refDoc = doc(db, 'users', uid, 'weights', id);
       const safeNotes = entry.notes?.slice(0, 400);
@@ -858,18 +911,29 @@ export function useFitnessStore() {
         bmi: entry.bmi !== undefined ? clampNum(entry.bmi, 8, 80, 22) : undefined,
         healthScore: entry.healthScore !== undefined ? clampNum(entry.healthScore, 0, 100, 80) : undefined,
         bodyType: entry.bodyType ? entry.bodyType.slice(0, 60) : undefined,
+        healthEvaluation: entry.healthEvaluation ? entry.healthEvaluation.slice(0, 60) : undefined,
         bodyFatPercent: entry.bodyFatPercent !== undefined ? clampNum(entry.bodyFatPercent, 1, 75, 20) : undefined,
+        fatMassKg: entry.fatMassKg !== undefined ? clampNum(entry.fatMassKg, 0, 200, 15) : undefined,
         muscleMassKg: entry.muscleMassKg !== undefined ? clampNum(entry.muscleMassKg, 5, 200, 50) : undefined,
         skeletalMuscleKg: entry.skeletalMuscleKg !== undefined ? clampNum(entry.skeletalMuscleKg, 5, 150, 30) : undefined,
         leanBodyMassKg: entry.leanBodyMassKg !== undefined ? clampNum(entry.leanBodyMassKg, 10, 250, 55) : undefined,
         boneMassKg: entry.boneMassKg !== undefined ? clampNum(entry.boneMassKg, 0.5, 15, 3) : undefined,
         visceralFat: entry.visceralFat !== undefined ? clampNum(entry.visceralFat, 1, 60, 8) : undefined,
         subcutaneousFatKg: entry.subcutaneousFatKg !== undefined ? clampNum(entry.subcutaneousFatKg, 0, 150, 12) : undefined,
+        bodyWaterKg: entry.bodyWaterKg !== undefined ? clampNum(entry.bodyWaterKg, 5, 150, 40) : undefined,
         bodyWaterPercent: entry.bodyWaterPercent !== undefined ? clampNum(entry.bodyWaterPercent, 15, 85, 55) : undefined,
+        proteinKg: entry.proteinKg !== undefined ? clampNum(entry.proteinKg, 1, 80, 12) : undefined,
         proteinPercent: entry.proteinPercent !== undefined ? clampNum(entry.proteinPercent, 2, 50, 16) : undefined,
+        othersKg: entry.othersKg !== undefined ? clampNum(entry.othersKg, 0, 50, 10) : undefined,
         bmrKcal: entry.bmrKcal !== undefined ? clampNum(entry.bmrKcal, 500, 6000, 1700) : undefined,
         metabolicAge: entry.metabolicAge !== undefined ? clampNum(entry.metabolicAge, 10, 110, 28) : undefined,
         idealWeightKg: entry.idealWeightKg !== undefined ? clampNum(entry.idealWeightKg, 20, 250, 68) : undefined,
+        weightControlKg: entry.weightControlKg !== undefined ? clampNum(entry.weightControlKg, -200, 200, 0) : undefined,
+        fatControlKg: entry.fatControlKg !== undefined ? clampNum(entry.fatControlKg, -200, 200, 0) : undefined,
+        muscleControlKg: entry.muscleControlKg !== undefined ? clampNum(entry.muscleControlKg, -100, 100, 0) : undefined,
+        reportTimestamp: entry.reportTimestamp ? entry.reportTimestamp.slice(0, 40) : undefined,
+        reportFingerprint: entry.reportFingerprint ? entry.reportFingerprint.slice(0, 128) : undefined,
+        manualOverride: entry.manualOverride !== undefined ? Boolean(entry.manualOverride) : undefined,
         source: entry.source,
         notes: safeNotes,
       };
@@ -914,11 +978,19 @@ export function useFitnessStore() {
       const path = `users/${uid}/weights/${cleanId}`;
       try {
         await deleteDoc(doc(db, 'users', uid, 'weights', cleanId));
+        const remaining = weightEntriesRef.current
+          .filter((w) => w.id !== cleanId)
+          .sort((a, b) => a.date.localeCompare(b.date));
+        const deleted = weightEntriesRef.current.find((w) => w.id === cleanId);
+        const latestRemaining = remaining[remaining.length - 1];
+        if (deleted && latestRemaining && deleted.date >= latestRemaining.date) {
+          await updateProfile({ currentWeightKg: latestRemaining.weightKg });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [user]
+    [user, updateProfile]
   );
 
   const addCultAnalysis = useCallback(
@@ -935,6 +1007,8 @@ export function useFitnessStore() {
             id,
             userId: uid,
             fileName: analysis.fileName?.slice(0, 180),
+            reportFingerprint: analysis.reportFingerprint?.slice(0, 128),
+            verified: analysis.verified !== undefined ? Boolean(analysis.verified) : undefined,
             summary: analysis.summary.slice(0, 2000),
             metricAssessments: analysis.metricAssessments.slice(0, 30),
             createdAt: serverTimestamp(),

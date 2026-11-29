@@ -34,12 +34,14 @@ import {
   round1,
   supportsPortionSize,
   UNIT_LABELS,
+  type BodyCompositionContext,
 } from '../utils/fitnessMath';
 import { readApiResponse } from '../utils/apiResponse';
 
 interface FoodTrackerViewProps {
   selectedDate: string;
   profile: UserProfile;
+  bodyComp?: BodyCompositionContext;
   allFoods: FoodCatalogItem[];
   foodLogs: FoodLogEntry[];
   onAddFoodLog: (entry: FoodLogEntry) => Promise<void> | void;
@@ -66,6 +68,7 @@ interface DetectedPlateRow {
 const MEALS: Array<{
   id: MealType;
   label: string;
+  shortLabel: string;
   accentBorder: string;
   dotColor: string;
   badgeClass: string;
@@ -74,22 +77,16 @@ const MEALS: Array<{
   {
     id: 'breakfast',
     label: 'Breakfast',
+    shortLabel: 'Breakfast',
     accentBorder: 'border-l-amber-400',
     dotColor: 'bg-amber-400',
     badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
     kcalColor: 'text-amber-300',
   },
   {
-    id: 'morning_snack',
-    label: 'Morning',
-    accentBorder: 'border-l-sky-400',
-    dotColor: 'bg-sky-400',
-    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
-    kcalColor: 'text-sky-300',
-  },
-  {
     id: 'lunch',
     label: 'Lunch',
+    shortLabel: 'Lunch',
     accentBorder: 'border-l-red-500',
     dotColor: 'bg-red-500',
     badgeClass: 'bg-red-500/15 text-red-300 border-red-500/40',
@@ -97,7 +94,8 @@ const MEALS: Array<{
   },
   {
     id: 'evening_snack',
-    label: 'Evening',
+    label: 'Evening Snacks',
+    shortLabel: 'Evening Snacks',
     accentBorder: 'border-l-violet-400',
     dotColor: 'bg-violet-400',
     badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
@@ -106,6 +104,7 @@ const MEALS: Array<{
   {
     id: 'dinner',
     label: 'Dinner',
+    shortLabel: 'Dinner',
     accentBorder: 'border-l-emerald-400',
     dotColor: 'bg-emerald-400',
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
@@ -201,6 +200,7 @@ async function compressMealPhotoForAI(file: File): Promise<{ dataUrl: string; ba
 export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   selectedDate,
   profile,
+  bodyComp,
   allFoods,
   foodLogs,
   onAddFoodLog,
@@ -208,8 +208,14 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   onDeleteFoodLog,
   onAddCustomFood,
 }) => {
-  const [selectedMeal, setSelectedMeal] = useState<MealType>('lunch');
-  const [inputMode, setInputMode] = useState<'photo' | 'search' | 'manual'>('photo');
+  const [selectedMeal, setSelectedMeal] = useState<MealType>('breakfast');
+  const [inputMode, setInputMode] = useState<'photo' | 'search' | 'manual'>('manual');
+  const [expandedMeals, setExpandedMeals] = useState<Record<MealType, boolean>>({
+    breakfast: false,
+    lunch: false,
+    evening_snack: false,
+    dinner: false,
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [showBrowseCatalog, setShowBrowseCatalog] = useState(false);
 
@@ -239,15 +245,18 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // Dedicated Manual Food Entry
+  // Dedicated Manual / Custom Food Entry
   const [manualMode, setManualMode] = useState<'direct' | 'library'>('direct');
   const [customName, setCustomName] = useState('');
+  const [customQty, setCustomQty] = useState('1');
+  const [customUnit, setCustomUnit] = useState<FoodUnit>('piece');
+  const [customNutritionBasis, setCustomNutritionBasis] = useState<'per_serving' | 'total'>('per_serving');
   const [customCal, setCustomCal] = useState('');
   const [customPro, setCustomPro] = useState('');
   const [customCarb, setCustomCarb] = useState('');
   const [customFat, setCustomFat] = useState('');
   const [customFiber, setCustomFiber] = useState('');
-  const [customServingGrams, setCustomServingGrams] = useState('150');
+  const [customServingGrams, setCustomServingGrams] = useState('100');
   const [manualSize, setManualSize] = useState<PortionSize>('medium');
   const [manualFormError, setManualFormError] = useState<string | null>(null);
 
@@ -265,8 +274,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const replacePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const manualNameInputRef = useRef<HTMLInputElement | null>(null);
 
-  const targets = calculateDailyTargets(profile);
+  const targets = calculateDailyTargets(profile, bodyComp);
 
   const stopLiveCamera = () => {
     if (streamRef.current) {
@@ -500,7 +510,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       showToast(`Added ${activeFood.name} (${calc.calories} kcal) to ${mealName}`);
       setQuantityStr('1');
       setSearchQuery('');
-      setAiResults([]);
+      setDetectedPlateRows([]);
       setActiveFood(null);
     } catch (err) {
       showFoodSaveError(err instanceof Error ? err.message : 'Could not save the food entry.');
@@ -787,19 +797,37 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     setManualFormError(null);
     setFoodSaveError(null);
     const trimmedName = customName.trim();
+    const qtyVal = Number(customQty);
     const calVal = Number(customCal);
     if (!trimmedName) {
       setManualFormError('Enter a food or meal name.');
       return;
     }
-    if (!Number.isFinite(calVal) || calVal < 0) {
+    if (!Number.isFinite(qtyVal) || qtyVal <= 0) {
+      setManualFormError('Enter a quantity greater than 0.');
+      return;
+    }
+    if (!Number.isFinite(calVal) || calVal < 0 || customCal.trim() === '') {
       setManualFormError('Enter valid calories (0 or higher).');
       return;
     }
 
-    const effectiveManualSize: PortionSize = supportsPortionSize(trimmedName) ? manualSize : 'medium';
-    const mult = getSizeMultiplier(effectiveManualSize);
-    const servingG = Math.max(1, round1((Number(customServingGrams) || 100) * mult));
+    const effectiveManualSize: PortionSize = supportsPortionSize(trimmedName, customUnit)
+      ? manualSize
+      : 'medium';
+    const sizeMult = getSizeMultiplier(effectiveManualSize);
+    const baseGramsPerUnit = Math.max(
+      1,
+      round1(Number(customServingGrams) || getUnitGramWeight(customUnit, {}))
+    );
+    const gramsPerUnit = round1(baseGramsPerUnit * sizeMult);
+    const totalGrams =
+      customUnit === 'g' || customUnit === 'ml'
+        ? round1(qtyVal * sizeMult)
+        : customUnit === 'kg'
+        ? round1(qtyVal * 1000 * sizeMult)
+        : round1(qtyVal * gramsPerUnit);
+
     const proVal = Math.max(0, Number(customPro) || 0);
     const carbVal = Math.max(0, Number(customCarb) || 0);
     const fatVal = Math.max(0, Number(customFat) || 0);
@@ -807,63 +835,70 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
     try {
       if (manualMode === 'direct') {
-        const scaledCal = Math.round(calVal * mult);
-        const scaledPro = round1(proVal * mult);
-        const scaledCarb = round1(carbVal * mult);
-        const scaledFat = round1(fatVal * mult);
-        const scaledFiber = round1(fiberVal * mult);
-        const factor = 100 / servingG;
+        const nutritionMult =
+          customNutritionBasis === 'per_serving' ? qtyVal * sizeMult : sizeMult;
+        const scaledCal = Math.round(calVal * nutritionMult);
+        const scaledPro = round1(proVal * nutritionMult);
+        const scaledCarb = round1(carbVal * nutritionMult);
+        const scaledFat = round1(fatVal * nutritionMult);
+        const scaledFiber = round1(fiberVal * nutritionMult);
+        const factor = 100 / Math.max(1, totalGrams);
         const per100g = {
-          calories: round1(scaledCal * factor),
-          protein: round1(scaledPro * factor),
-          carbs: round1(scaledCarb * factor),
-          fat: round1(scaledFat * factor),
-          fiber: round1(scaledFiber * factor),
+          calories: Math.min(1000, round1(scaledCal * factor)),
+          protein: Math.min(100, round1(scaledPro * factor)),
+          carbs: Math.min(100, round1(scaledCarb * factor)),
+          fat: Math.min(100, round1(scaledFat * factor)),
+          fiber: Math.min(100, round1(scaledFiber * factor)),
         };
         const sizeLabel =
           effectiveManualSize === 'medium'
             ? ''
             : ` (${effectiveManualSize === 'small' ? 'Small' : 'Large'})`;
+        const unitWeights: Partial<Record<FoodUnit, number>> = {
+          [customUnit]: gramsPerUnit,
+          ...(customUnit !== 'piece' ? { piece: gramsPerUnit } : {}),
+        };
         const entry: FoodLogEntry = {
           id: `manual-food-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           date: selectedDate,
           meal: selectedMeal,
           foodId: `manual-${Date.now()}`,
           foodName: `${trimmedName}${sizeLabel}`,
-          category: 'Manual Entry',
-          unit: 'g',
-          quantity: servingG,
-          gramsEquivalent: servingG,
+          category: selectedMeal === 'evening_snack' ? 'Snack' : 'Custom Entry',
+          unit: customUnit,
+          quantity: round1(qtyVal),
+          gramsEquivalent: Math.max(1, totalGrams),
           calories: scaledCal,
           protein: scaledPro,
           carbs: scaledCarb,
           fat: scaledFat,
           fiber: scaledFiber,
           per100g,
-          unitWeights: { plate: servingG, bowl: servingG, piece: servingG },
+          unitWeights,
           timestamp: new Date().toISOString(),
         };
         await onAddFoodLog(entry);
         const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
-        showToast(`Logged ${entry.foodName} (${entry.calories} kcal) to ${mealName}`);
+        showToast(`Added ${entry.foodName} (${entry.calories} kcal, ${entry.protein}g protein) to ${mealName}`);
       } else {
         const item: FoodCatalogItem = {
           id: `custom-${Date.now()}`,
           name: trimmedName,
           category: 'Custom Food',
           per100g: {
-            calories: calVal,
-            protein: proVal,
-            carbs: carbVal,
-            fat: fatVal,
-            fiber: fiberVal,
+            calories: Math.min(1000, calVal),
+            protein: Math.min(100, proVal),
+            carbs: Math.min(100, carbVal),
+            fat: Math.min(100, fatVal),
+            fiber: Math.min(100, fiberVal),
           },
           unitWeights: {
+            [customUnit]: Math.max(10, Number(customServingGrams) || 100),
             bowl: Math.max(10, Number(customServingGrams) || 150),
             piece: Math.max(10, Number(customServingGrams) || 100),
           },
-          defaultUnit: 'g',
-          defaultQuantity: 100,
+          defaultUnit: customUnit,
+          defaultQuantity: Math.max(0.1, qtyVal),
           servingNote: 'Custom label nutrition per 100g',
           source: 'custom',
         };
@@ -871,13 +906,15 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         openFoodPortionSheet(item);
       }
 
+      // Automatically clear all input fields for quick next entry
       setCustomName('');
+      setCustomQty('1');
       setCustomCal('');
       setCustomPro('');
       setCustomCarb('');
       setCustomFat('');
       setCustomFiber('');
-      setCustomServingGrams('150');
+      setCustomServingGrams('100');
       setManualSize('medium');
       setManualFormError(null);
     } catch (err) {
@@ -938,6 +975,20 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
             </div>
           ))}
         </div>
+
+        <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-zinc-400">
+          <span>
+            Maint: <strong className="text-zinc-200">{targets.maintenanceCalories.toLocaleString()}</strong> kcal ·{' '}
+            {targets.dailyDeltaKcal < 0
+              ? `Deficit ${Math.abs(targets.dailyDeltaKcal)} kcal`
+              : targets.dailyDeltaKcal > 0
+              ? `Surplus +${targets.dailyDeltaKcal} kcal`
+              : 'Maintenance'}
+          </span>
+          <span className="text-red-300">
+            Protein left: <strong>{Math.max(0, round1(targets.proteinG - dayTotals.protein))}g</strong> / {targets.proteinG}g
+          </span>
+        </div>
       </section>
 
       {/* Food Tracking Hub: Photo Auto-Calorie Scanner | Search & AI | Manual Entry */}
@@ -956,9 +1007,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           )}
         </div>
 
-        {/* Meal Slot Tabs (all 5 fit cleanly on 375px mobile) */}
+        {/* Meal Slot Tabs: Strictly 4 Meal Categories */}
         <div
-          className="grid grid-cols-5 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
           aria-label="Select meal slot"
         >
@@ -969,7 +1020,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
               role="tab"
               aria-selected={selectedMeal === m.id}
               onClick={() => setSelectedMeal(m.id)}
-              className={`min-h-[38px] px-1 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors whitespace-nowrap truncate border-b-2 ${
+              className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap truncate border-b-2 ${
                 selectedMeal === m.id
                   ? 'bg-red-600/20 text-white border-red-500'
                   : 'text-zinc-400 hover:text-white border-transparent'
@@ -1276,12 +1327,19 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </div>
         )}
 
-        {/* 3. DEDICATED MANUAL FOOD ENTRY */}
+        {/* 3. DEDICATED CUSTOM / MANUAL FOOD ENTRY */}
         {inputMode === 'manual' && (
           <div role="tabpanel" aria-labelledby="food-tab-manual">
             <form onSubmit={handleCreateCustomFood} className="p-4 bg-[#18181E] border border-white/[0.08] rounded-2xl space-y-3" noValidate>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-zinc-200">Manual Food &amp; Calorie Entry</p>
+                <div>
+                  <p className="text-xs font-semibold text-zinc-200">
+                    Add Custom Food / Snack to {MEALS.find((m) => m.id === selectedMeal)?.label}
+                  </p>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Supports any custom food, quantity, serving size, calories, and macros
+                  </p>
+                </div>
                 <div className="flex items-center gap-1 p-0.5 bg-[#09090B] rounded-xl border border-white/10">
                   <button
                     type="button"
@@ -1304,9 +1362,9 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               </div>
 
-              {manualMode === 'direct' && supportsPortionSize(customName) && (
+              {manualMode === 'direct' && supportsPortionSize(customName, customUnit) && (
                 <div>
-                  <span className="block text-[11px] font-medium text-zinc-400 mb-1">Serving Size (Dosa / Poori / Chapathi)</span>
+                  <span className="block text-[11px] font-medium text-zinc-400 mb-1">Portion Size (Dosa / Poori / Chapathi)</span>
                   <div className="grid grid-cols-3 gap-1.5">
                     {SIZE_OPTIONS.map((opt) => (
                       <button
@@ -1326,16 +1384,21 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div className="sm:col-span-5">
                   <label htmlFor="manual-food-name" className="block text-[11px] font-medium text-zinc-400 mb-1">
-                    Food / Dish Name *
+                    Food Name *
                   </label>
                   <input
+                    ref={manualNameInputRef}
                     id="manual-food-name"
                     type="text"
                     required
-                    placeholder="e.g. Homemade Dosa / Poori"
+                    placeholder={
+                      selectedMeal === 'evening_snack'
+                        ? 'e.g. Roasted Makhana, Protein Shake, Sprouts'
+                        : 'e.g. Paneer Bhurji, Oats, Boiled Eggs'
+                    }
                     value={customName}
                     onChange={(e) => {
                       setCustomName(e.target.value);
@@ -1344,9 +1407,48 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm bg-[#09090B] text-white border border-white/10 rounded-xl"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="manual-food-qty" className="block text-[11px] font-medium text-zinc-400 mb-1">
+                    Quantity *
+                  </label>
+                  <input
+                    id="manual-food-qty"
+                    type="number"
+                    step="any"
+                    min="0.1"
+                    required
+                    value={customQty}
+                    onChange={(e) => {
+                      setCustomQty(e.target.value);
+                      setManualFormError(null);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm bg-[#09090B] text-white font-mono border border-white/10 rounded-xl"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label htmlFor="manual-food-unit" className="block text-[11px] font-medium text-zinc-400 mb-1">
+                    Serving Size
+                  </label>
+                  <select
+                    id="manual-food-unit"
+                    value={customUnit}
+                    onChange={(e) => {
+                      const nextU = e.target.value as FoodUnit;
+                      setCustomUnit(nextU);
+                      setCustomServingGrams(String(getUnitGramWeight(nextU, {})));
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#09090B] text-white border border-white/10 rounded-xl"
+                  >
+                    {(Object.keys(UNIT_LABELS) as FoodUnit[]).map((u) => (
+                      <option key={u} value={u}>
+                        {UNIT_LABELS[u]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
                   <label htmlFor="manual-food-grams" className="block text-[11px] font-medium text-zinc-400 mb-1">
-                    {manualMode === 'direct' ? 'Base Weight (g)' : '1 Serving Weight (g)'}
+                    {manualMode === 'direct' ? 'g / serving' : '1 Serving (g)'}
                   </label>
                   <input
                     id="manual-food-grams"
@@ -1358,6 +1460,36 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   />
                 </div>
               </div>
+
+              {manualMode === 'direct' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <span>Nutrition values entered below are:</span>
+                  <div className="flex items-center gap-1 p-0.5 bg-[#09090B] rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setCustomNutritionBasis('per_serving')}
+                      className={`px-2 py-1 rounded-md font-semibold ${
+                        customNutritionBasis === 'per_serving'
+                          ? 'bg-red-600/80 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Per Serving (× Qty)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCustomNutritionBasis('total')}
+                      className={`px-2 py-1 rounded-md font-semibold ${
+                        customNutritionBasis === 'total'
+                          ? 'bg-red-600/80 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Total for Entry
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
@@ -1440,6 +1572,48 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                   />
                 </div>
               </div>
+
+              {manualMode === 'direct' && customCal.trim() !== '' && (
+                <div className="px-3 py-2 rounded-xl bg-[#09090B] border border-white/[0.06] text-[11px] font-mono tabular-nums text-zinc-300 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-zinc-400">Entry Preview:</span>
+                  <span>
+                    {Math.max(0.1, Number(customQty) || 1)} {customUnit}
+                  </span>
+                  <span className="text-red-400 font-bold">
+                    {Math.round(
+                      (Number(customCal) || 0) *
+                        (customNutritionBasis === 'per_serving'
+                          ? Math.max(0.1, Number(customQty) || 1)
+                          : 1)
+                    )}{' '}
+                    kcal
+                  </span>
+                  <span>
+                    P{' '}
+                    {round1(
+                      (Number(customPro) || 0) *
+                        (customNutritionBasis === 'per_serving'
+                          ? Math.max(0.1, Number(customQty) || 1)
+                          : 1)
+                    )}
+                    g · C{' '}
+                    {round1(
+                      (Number(customCarb) || 0) *
+                        (customNutritionBasis === 'per_serving'
+                          ? Math.max(0.1, Number(customQty) || 1)
+                          : 1)
+                    )}
+                    g · F{' '}
+                    {round1(
+                      (Number(customFat) || 0) *
+                        (customNutritionBasis === 'per_serving'
+                          ? Math.max(0.1, Number(customQty) || 1)
+                          : 1)
+                    )}
+                    g
+                  </span>
+                </div>
+              )}
 
               {manualFormError && (
                 <p role="alert" className="text-xs text-red-400">
@@ -1720,13 +1894,13 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
         </div>
       </section>
 
-      {/* High-Contrast Meal-by-Meal Daily Food Diary */}
-      <section className="space-y-3.5">
+      {/* Compact Collapsible Accordion Meal-by-Meal Daily Food Diary */}
+      <section className="space-y-3">
         <div className="flex items-center justify-between px-1">
           <div>
             <h3 className="text-base font-bold text-white">Daily Food Diary</h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Tap Edit for full details, or adjust quantity/unit inline
+              Tap any meal header to expand or collapse entries
             </p>
           </div>
           <span className="px-3 py-1 rounded-xl bg-red-600/15 border border-red-500/40 text-sm font-bold font-mono tabular-nums text-red-300">
@@ -1734,128 +1908,166 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </span>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {MEALS.map((meal) => {
             const entries = dayLogs.filter((e) => e.meal === meal.id);
             const mealKcal = entries.reduce((s, e) => s + e.calories, 0);
             const mealPro = round1(entries.reduce((s, e) => s + e.protein, 0));
             const mealCarbs = round1(entries.reduce((s, e) => s + e.carbs, 0));
             const mealFat = round1(entries.reduce((s, e) => s + e.fat, 0));
+            const isExpanded = expandedMeals[meal.id];
 
             return (
               <div
                 key={meal.id}
-                className={`bg-[#121216] border border-white/[0.08] border-l-4 ${meal.accentBorder} rounded-3xl p-4 sm:p-5 space-y-3`}
+                className={`bg-[#121216] border border-white/[0.08] border-l-4 ${meal.accentBorder} rounded-3xl overflow-hidden transition-colors`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meal.dotColor}`} />
-                    <h4 className="text-sm sm:text-base font-bold text-white">{meal.label}</h4>
-                    <span className={`text-[11px] font-mono tabular-nums font-bold px-2.5 py-0.5 rounded-lg border ${meal.badgeClass}`}>
-                      {mealKcal} kcal
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {entries.length > 0 && (
-                      <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-400">
-                        P {mealPro}g · C {mealCarbs}g · F {mealFat}g
+                {/* Independent Accordion Header */}
+                <div className="flex items-center justify-between gap-2 p-3.5 sm:px-5 sm:py-4">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={`meal-panel-${meal.id}`}
+                    onClick={() =>
+                      setExpandedMeals((prev) => ({
+                        ...prev,
+                        [meal.id]: !prev[meal.id],
+                      }))
+                    }
+                    className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 text-left py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-xl"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meal.dotColor}`} />
+                      <h4 className="text-sm sm:text-base font-bold text-white truncate">
+                        {meal.label}
+                      </h4>
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                        ({entries.length})
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMeal(meal.id);
-                        setInputMode('search');
-                        window.setTimeout(() => searchInputRef.current?.focus(), 50);
-                      }}
-                      className="min-h-[34px] px-3 py-1 rounded-xl bg-[#18181E] border border-white/10 hover:border-red-500/50 text-xs font-semibold text-zinc-200 hover:text-white"
-                    >
-                      + Add
-                    </button>
-                  </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                      <span
+                        className={`text-[11px] font-mono tabular-nums font-bold px-2.5 py-0.5 rounded-lg border ${meal.badgeClass}`}
+                      >
+                        {mealKcal} kcal
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums font-semibold text-zinc-300">
+                        P {mealPro}g
+                      </span>
+                      <span className="hidden md:inline text-[11px] font-mono tabular-nums text-zinc-500">
+                        · C {mealCarbs}g · F {mealFat}g
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                      )}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedMeal(meal.id);
+                      setInputMode('manual');
+                      setExpandedMeals((prev) => ({ ...prev, [meal.id]: true }));
+                      window.setTimeout(() => manualNameInputRef.current?.focus(), 60);
+                    }}
+                    className="min-h-[34px] px-3 py-1 rounded-xl bg-[#18181E] border border-white/10 hover:border-red-500/50 text-xs font-semibold text-zinc-200 hover:text-white shrink-0"
+                  >
+                    + Add
+                  </button>
                 </div>
 
-                {entries.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-1">No foods logged for {meal.label} yet.</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {entries.map((entry) => {
-                      const entryUnits = getAvailableUnitsForFood({
-                        unitWeights: entry.unitWeights,
-                        defaultUnit: entry.unit,
-                      });
-                      return (
-                        <div
-                          key={entry.id}
-                          className="bg-[#18181E] border border-white/[0.07] rounded-2xl p-3 space-y-2.5"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-semibold text-white leading-snug break-words">
-                                {entry.foodName}
-                              </p>
-                              <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-                                {entry.gramsEquivalent.toLocaleString()}g · P {entry.protein}g · C {entry.carbs}g · F {entry.fat}g
-                              </p>
-                            </div>
-                            <span className={`text-sm font-bold font-mono tabular-nums whitespace-nowrap shrink-0 ${meal.kcalColor}`}>
-                              {entry.calories} kcal
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                step="any"
-                                min="0.1"
-                                aria-label={`Quantity for ${entry.foodName}`}
-                                value={entry.quantity}
-                                onChange={(e) =>
-                                  handleInlineEditEntry(entry, entry.unit, Number(e.target.value) || 0.1)
-                                }
-                                className="w-16 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
-                              />
-                              <select
-                                aria-label={`Unit for ${entry.foodName}`}
-                                value={entry.unit}
-                                onChange={(e) =>
-                                  handleInlineEditEntry(entry, e.target.value as FoodUnit, entry.quantity)
-                                }
-                                className="min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
-                              >
-                                {entryUnits.map((u) => (
-                                  <option key={u} value={u}>
-                                    {u}
-                                  </option>
-                                ))}
-                              </select>
+                {isExpanded && (
+                  <div
+                    id={`meal-panel-${meal.id}`}
+                    className="px-3.5 sm:px-5 pb-4 pt-1 border-t border-white/[0.06] space-y-2.5"
+                  >
+                    {entries.length === 0 ? (
+                      <p className="text-xs text-zinc-500 py-2">
+                        No foods logged for {meal.label} yet. Tap &ldquo;+ Add&rdquo; above to add custom or searched items.
+                      </p>
+                    ) : (
+                      entries.map((entry) => {
+                        const entryUnits = getAvailableUnitsForFood({
+                          unitWeights: entry.unitWeights,
+                          defaultUnit: entry.unit,
+                        });
+                        return (
+                          <div
+                            key={entry.id}
+                            className="bg-[#18181E] border border-white/[0.07] rounded-2xl p-3 space-y-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-white leading-snug break-words">
+                                  {entry.foodName}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                                  {entry.quantity} {entry.unit} ({entry.gramsEquivalent.toLocaleString()}g) · P {entry.protein}g · C {entry.carbs}g · F {entry.fat}g
+                                </p>
+                              </div>
+                              <span className={`text-sm font-bold font-mono tabular-nums whitespace-nowrap shrink-0 ${meal.kcalColor}`}>
+                                {entry.calories} kcal
+                              </span>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openEditFoodModal(entry)}
-                                aria-label={`Edit ${entry.foodName}`}
-                                className="min-h-[38px] px-2.5 py-1 flex items-center gap-1 text-xs font-semibold text-zinc-300 hover:text-white bg-[#09090B] border border-white/10 hover:border-red-500/50 rounded-xl transition-colors"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteFoodLog(entry.id)}
-                                aria-label={`Remove ${entry.foodName}`}
-                                className="min-w-[38px] min-h-[38px] flex items-center justify-center text-zinc-400 hover:text-red-400 bg-[#09090B] border border-white/10 rounded-xl transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.1"
+                                  aria-label={`Quantity for ${entry.foodName}`}
+                                  value={entry.quantity}
+                                  onChange={(e) =>
+                                    handleInlineEditEntry(entry, entry.unit, Number(e.target.value) || 0.1)
+                                  }
+                                  className="w-16 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                                />
+                                <select
+                                  aria-label={`Unit for ${entry.foodName}`}
+                                  value={entry.unit}
+                                  onChange={(e) =>
+                                    handleInlineEditEntry(entry, e.target.value as FoodUnit, entry.quantity)
+                                  }
+                                  className="min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
+                                >
+                                  {entryUnits.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditFoodModal(entry)}
+                                  aria-label={`Edit ${entry.foodName}`}
+                                  className="min-h-[38px] px-2.5 py-1 flex items-center gap-1 text-xs font-semibold text-zinc-300 hover:text-white bg-[#09090B] border border-white/10 hover:border-red-500/50 rounded-xl transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteFoodLog(entry.id)}
+                                  aria-label={`Remove ${entry.foodName}`}
+                                  className="min-w-[38px] min-h-[38px] flex items-center justify-center text-zinc-400 hover:text-red-400 bg-[#09090B] border border-white/10 rounded-xl transition-colors"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </div>

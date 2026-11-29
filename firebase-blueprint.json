@@ -41,6 +41,10 @@
         "goalWeightKg": {
           "type": "number"
         },
+        "fitnessGoal": {
+          "type": "string",
+          "enum": ["weight_loss", "maintenance", "muscle_gain"]
+        },
         "activityLevel": {
           "type": "string",
           "enum": ["sedentary", "lightly_active", "moderately_active", "very_active"]
@@ -134,7 +138,7 @@
         },
         "meal": {
           "type": "string",
-          "enum": ["breakfast", "morning_snack", "lunch", "evening_snack", "dinner"]
+          "enum": ["breakfast", "lunch", "evening_snack", "dinner"]
         },
         "foodId": {
           "type": "string",
@@ -474,7 +478,14 @@
           "type": "string",
           "maxLength": 60
         },
+        "healthEvaluation": {
+          "type": "string",
+          "maxLength": 60
+        },
         "bodyFatPercent": {
+          "type": "number"
+        },
+        "fatMassKg": {
           "type": "number"
         },
         "muscleMassKg": {
@@ -495,10 +506,19 @@
         "subcutaneousFatKg": {
           "type": "number"
         },
+        "bodyWaterKg": {
+          "type": "number"
+        },
         "bodyWaterPercent": {
           "type": "number"
         },
+        "proteinKg": {
+          "type": "number"
+        },
         "proteinPercent": {
+          "type": "number"
+        },
+        "othersKg": {
           "type": "number"
         },
         "bmrKcal": {
@@ -509,6 +529,26 @@
         },
         "idealWeightKg": {
           "type": "number"
+        },
+        "weightControlKg": {
+          "type": "number"
+        },
+        "fatControlKg": {
+          "type": "number"
+        },
+        "muscleControlKg": {
+          "type": "number"
+        },
+        "reportTimestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reportFingerprint": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "manualOverride": {
+          "type": "boolean"
         },
         "source": {
           "type": "string",
@@ -553,6 +593,13 @@
         "fileName": {
           "type": "string",
           "maxLength": 180
+        },
+        "reportFingerprint": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "verified": {
+          "type": "boolean"
         },
         "extractedMetrics": {
           "type": "object"

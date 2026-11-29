@@ -39,7 +39,7 @@ For the first deployment, install the function dependencies, set the server secr
 ```sh
 npm --prefix functions install
 firebase functions:secrets:set GEMINI_API_KEY --project fitness-tracker-a1244
-firebase deploy --only functions,hosting --project fitness-tracker-a1244
+firebase deploy --only firestore:ai-studio-strideforge-695ddbfe-331f-4861-953c-8b4467b7efa5,functions,hosting --project fitness-tracker-a1244
 ```
 
 The secret command prompts for the key; use the existing Gemini key there instead of committing it or sharing it in chat. Firebase Cloud Functions deployment requires a billing-enabled Firebase project.

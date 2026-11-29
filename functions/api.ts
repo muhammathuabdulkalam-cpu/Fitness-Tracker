@@ -1,5 +1,7 @@
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
+import { buildCultReportFingerprint, parseCultSmartScalePdf } from './cultPdfParser.js';
+import { buildDeterministicCultInsights, computeAuthoritativeRoadmap } from './nutritionEngine.js';
 
 const PRIMARY_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.8-flash';
@@ -534,36 +536,46 @@ export function createApiApp() {
         };
       }
 
+      // Deterministic, lossless extraction for Cult.fit Smart Scale PDFs first
+      if (inlineData?.mimeType === 'application/pdf') {
+        try {
+          const pdfBuffer = Buffer.from(inlineData.data, 'base64');
+          const parsedPdf = parseCultSmartScalePdf(pdfBuffer);
+          if (parsedPdf && parsedPdf.detectedFields.length >= 3) {
+            const insights = buildDeterministicCultInsights(parsedPdf, profile);
+            return res.json({
+              extractedMetrics: parsedPdf,
+              reportFingerprint: parsedPdf.reportFingerprint,
+              ...insights,
+              _meta: { provider: 'cult-pdf-parser', model: 'deterministic-v2' },
+            });
+          }
+        } catch {
+          // Fall through to AI extraction if PDF is image-based or non-standard
+        }
+      }
+
       const profileSummary = profile
         ? `User Profile: Name=${profile.name || 'User'}, Age=${profile.age}, Gender=${profile.gender}, Height=${profile.heightCm}cm, Current Weight=${profile.currentWeightKg}kg, Goal Weight=${profile.goalWeightKg}kg, Activity=${profile.activityLevel}, Daily Step Goal=${profile.dailyStepGoal}.`
         : 'User Profile not provided.';
 
       const prompt = `You are an expert sports nutritionist, exercise physiologist, and Cult.fit Smart Scale body composition specialist.
 Carefully read EVERY number and label from the attached Cult Smart Scale report ${rawText ? `(and pasted text: ${rawText})` : ''}.
+Only include metrics that are ACTUALLY present in the report (omit or null missing fields instead of inventing zeros).
 ${profileSummary}
 
 Return ONLY valid raw JSON (no markdown fences, concise strings) matching this exact shape:
 {
   "extractedMetrics": {
-    "weightKg": 0, "bmi": 0, "healthScore": 0, "bodyType": "string", "healthEvaluation": "string",
-    "bodyFatPercent": 0, "fatMassKg": 0, "muscleMassKg": 0, "skeletalMuscleKg": 0, "skeletalMusclePercent": 0,
-    "leanBodyMassKg": 0, "visceralFat": 0, "subcutaneousFatKg": 0, "subcutaneousFatPercent": 0,
-    "bodyWaterKg": 0, "bodyWaterPercent": 0, "boneMassKg": 0, "proteinKg": 0, "proteinPercent": 0,
-    "bmrKcal": 0, "metabolicAge": 0, "idealWeightKg": 0, "weightControlKg": 0, "fatControlKg": 0, "muscleControlKg": 0,
-    "reportDate": "YYYY-MM-DD", "heightCm": 0, "age": 0, "gender": "string"
+    "reportName": "string",
+    "weightKg": null, "bmi": null, "healthScore": null, "bodyType": "string", "healthEvaluation": "string",
+    "bodyFatPercent": null, "fatMassKg": null, "muscleMassKg": null, "skeletalMuscleKg": null, "skeletalMusclePercent": null,
+    "leanBodyMassKg": null, "visceralFat": null, "subcutaneousFatKg": null, "subcutaneousFatPercent": null,
+    "bodyWaterKg": null, "bodyWaterPercent": null, "boneMassKg": null, "proteinKg": null, "proteinPercent": null, "othersKg": null,
+    "bmrKcal": null, "metabolicAge": null, "idealWeightKg": null, "weightControlKg": null, "fatControlKg": null, "muscleControlKg": null,
+    "reportDate": "YYYY-MM-DD", "reportTimestamp": "YYYY-MM-DD HH:MM:SS", "heightCm": null, "age": null, "gender": "string"
   },
   "summary": "2-sentence overview",
-  "goalRoadmap": {
-    "targetWeightKg": ${profile?.goalWeightKg ?? 70},
-    "weightDeltaKg": 0,
-    "estimatedWeeks": 12,
-    "recommendedDailyCalories": 2000,
-    "recommendedProteinG": 140,
-    "recommendedCarbsG": 200,
-    "recommendedFatG": 60,
-    "recommendedDailySteps": ${profile?.dailyStepGoal ?? 10000},
-    "weeklyPaceKg": ${profile?.weeklyPaceKg ?? -0.5}
-  },
   "metricAssessments": [
     { "metric": "BMI", "value": "25.4", "status": "Attention", "advice": "1-line advice" }
   ],
@@ -581,8 +593,31 @@ Return ONLY valid raw JSON (no markdown fences, concise strings) matching this e
       });
 
       const parsed = safeParseJson<Record<string, unknown>>(out.text, {});
+      const rawExtracted =
+        parsed.extractedMetrics && typeof parsed.extractedMetrics === 'object'
+          ? (parsed.extractedMetrics as Record<string, unknown>)
+          : {};
+
+      const cleanMetrics: Record<string, unknown> = {};
+      const detectedFields: string[] = [];
+      for (const [k, v] of Object.entries(rawExtracted)) {
+        if (v !== null && v !== undefined && v !== '' && !(typeof v === 'number' && !Number.isFinite(v))) {
+          cleanMetrics[k] = v;
+          detectedFields.push(k);
+        }
+      }
+      const fingerprint = buildCultReportFingerprint(cleanMetrics);
+      const authRoadmap = computeAuthoritativeRoadmap(profile, cleanMetrics);
+
       return res.json({
         ...parsed,
+        extractedMetrics: {
+          ...cleanMetrics,
+          detectedFields,
+          reportFingerprint: fingerprint,
+        },
+        reportFingerprint: fingerprint,
+        goalRoadmap: authRoadmap.goalRoadmap,
         _meta: { provider: out.provider, model: out.modelUsed },
       });
     } catch (err) {

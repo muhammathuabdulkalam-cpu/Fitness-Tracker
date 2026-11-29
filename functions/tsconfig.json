@@ -10,5 +10,5 @@
     "strict": false,
     "types": ["node"]
   },
-  "include": ["api.ts", "index.ts"]
+  "include": ["api.ts", "index.ts", "cultPdfParser.ts", "nutritionEngine.ts"]
 }

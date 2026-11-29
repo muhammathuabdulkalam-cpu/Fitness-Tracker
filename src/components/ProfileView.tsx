@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Camera, Download, LogOut, RotateCcw, Save, User } from 'lucide-react';
-import type { ActivityLevel, Gender, UserProfile } from '../types/fitness';
+import type { ActivityLevel, FitnessGoal, Gender, UserProfile } from '../types/fitness';
 import {
   calculateBMI,
   calculateDailyTargets,
   normalizeWeeklyPaceForGoal,
   calculateStrideLengthMeters,
+  resolveFitnessGoal,
+  type BodyCompositionContext,
 } from '../utils/fitnessMath';
 
 interface ProfileViewProps {
   profile: UserProfile;
+  bodyComp?: BodyCompositionContext;
   userEmail?: string | null;
   transformationCount: number;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
@@ -25,6 +28,7 @@ interface ProfileViewProps {
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
+  bodyComp,
   userEmail,
   transformationCount,
   onUpdateProfile,
@@ -40,6 +44,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [heightCm, setHeightCm] = useState(String(profile.heightCm));
   const [currentWeightKg, setCurrentWeightKg] = useState(String(profile.currentWeightKg));
   const [goalWeightKg, setGoalWeightKg] = useState(String(profile.goalWeightKg));
+  const [fitnessGoal, setFitnessGoal] = useState<FitnessGoal>(() => resolveFitnessGoal(profile));
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile.activityLevel);
   const [dailyStepGoal, setDailyStepGoal] = useState(String(profile.dailyStepGoal));
   const [weeklyPaceKg, setWeeklyPaceKg] = useState(String(profile.weeklyPaceKg));
@@ -57,6 +62,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setHeightCm(String(profile.heightCm));
     setCurrentWeightKg(String(profile.currentWeightKg));
     setGoalWeightKg(String(profile.goalWeightKg));
+    setFitnessGoal(resolveFitnessGoal(profile));
     setActivityLevel(profile.activityLevel);
     setDailyStepGoal(String(profile.dailyStepGoal));
     setWeeklyPaceKg(String(profile.weeklyPaceKg));
@@ -71,16 +77,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     heightCm: Math.max(100, Math.min(250, Number(heightCm) || profile.heightCm)),
     currentWeightKg: Math.max(25, Math.min(300, Number(currentWeightKg) || profile.currentWeightKg)),
     goalWeightKg: Math.max(25, Math.min(300, Number(goalWeightKg) || profile.goalWeightKg)),
+    fitnessGoal,
     activityLevel,
     dailyStepGoal: Math.max(1000, Math.min(100000, Number(dailyStepGoal) || profile.dailyStepGoal)),
     weeklyPaceKg: normalizeWeeklyPaceForGoal(
       Math.max(25, Math.min(300, Number(goalWeightKg) || profile.goalWeightKg)),
       Math.max(25, Math.min(300, Number(currentWeightKg) || profile.currentWeightKg)),
-      Number.isFinite(Number(weeklyPaceKg)) ? Number(weeklyPaceKg) : profile.weeklyPaceKg
+      Number.isFinite(Number(weeklyPaceKg)) ? Number(weeklyPaceKg) : profile.weeklyPaceKg,
+      fitnessGoal
     ),
   };
 
-  const targets = calculateDailyTargets(previewProfile);
+  const targets = calculateDailyTargets(previewProfile, bodyComp);
   const bmi = calculateBMI(previewProfile.currentWeightKg, previewProfile.heightCm);
   const strideM = calculateStrideLengthMeters(previewProfile.heightCm, previewProfile.gender);
 
@@ -284,7 +292,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div>
+              <label htmlFor="profile-fitness-goal" className="block text-xs font-medium text-zinc-300 mb-1">
+                Fitness Goal
+              </label>
+              <select
+                id="profile-fitness-goal"
+                value={fitnessGoal}
+                onChange={(e) => {
+                  const next = e.target.value as FitnessGoal;
+                  setFitnessGoal(next);
+                  if (next === 'maintenance') setWeeklyPaceKg('0');
+                  else if (next === 'weight_loss' && Number(weeklyPaceKg) >= 0) setWeeklyPaceKg('-0.5');
+                  else if (next === 'muscle_gain' && Number(weeklyPaceKg) <= 0) setWeeklyPaceKg('0.25');
+                }}
+                className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-[#18181E] text-white border border-white/10 rounded-2xl"
+              >
+                <option value="weight_loss">Weight Loss</option>
+                <option value="maintenance">Maintenance</option>
+                <option value="muscle_gain">Muscle Gain</option>
+              </select>
+            </div>
+
             <div>
               <label htmlFor="profile-activity" className="block text-xs font-medium text-zinc-300 mb-1">
                 Activity Level
@@ -367,16 +397,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {bmi.bmi} ({bmi.category})
               </span>
             </div>
-            <div className="py-2.5 flex justify-between">
-              <span className="text-zinc-400">BMR</span>
+            <div className="py-2.5 flex justify-between gap-2">
+              <span className="text-zinc-400">BMR ({targets.bmrMethod.split(' ')[0]})</span>
               <span className="font-mono tabular-nums font-semibold text-white" data-testid="profile-bmr">
                 {targets.bmr.toLocaleString()} kcal
               </span>
             </div>
-            <div className="py-2.5 flex justify-between">
+            <div className="py-2.5 flex justify-between gap-2">
+              <span className="text-zinc-400">Maintenance (TDEE)</span>
+              <span className="font-mono tabular-nums font-semibold text-white">
+                {targets.maintenanceCalories.toLocaleString()} kcal
+              </span>
+            </div>
+            <div className="py-2.5 flex justify-between gap-2">
               <span className="text-zinc-400">Daily Intake Goal</span>
               <span className="font-mono tabular-nums font-bold text-red-400" data-testid="profile-target-kcal">
                 {targets.targetCalories.toLocaleString()} kcal
+              </span>
+            </div>
+            <div className="py-2.5 flex justify-between gap-2">
+              <span className="text-zinc-400">Daily Deficit / Surplus</span>
+              <span className="font-mono tabular-nums text-emerald-400">
+                {targets.dailyDeltaKcal < 0
+                  ? `-${Math.abs(targets.dailyDeltaKcal)} kcal`
+                  : targets.dailyDeltaKcal > 0
+                  ? `+${targets.dailyDeltaKcal} kcal`
+                  : '0 kcal'}
               </span>
             </div>
             <div className="py-2.5 flex justify-between">

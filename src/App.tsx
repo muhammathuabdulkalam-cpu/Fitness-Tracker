@@ -24,6 +24,7 @@ import {
   calculateDailyTargets,
   calculateStepMetrics,
   calculateWorkoutTotals,
+  extractBodyComposition,
   formatDateISO,
   getRecentDates,
   round1,
@@ -114,10 +115,22 @@ export default function App() {
     return () => window.removeEventListener('resize', syncDateStripScroll);
   }, [selectedDate, stripDates, store.authReady, store.user]);
 
+  const latestBody = useMemo(() => {
+    const sorted = [...store.state.weightEntries].sort((a, b) => a.date.localeCompare(b.date));
+    return sorted[sorted.length - 1];
+  }, [store.state.weightEntries]);
+
+  const latestCult = store.state.cultAnalyses[0] ?? null;
+
+  const bodyComp = useMemo(
+    () => extractBodyComposition(latestBody, latestCult, store.state.profile.currentWeightKg),
+    [latestBody, latestCult, store.state.profile.currentWeightKg]
+  );
+
   // Live selected-date context for AfzyFIt AI Coach Chatbot
   const chatContext = useMemo(() => {
     const profile = store.state.profile;
-    const targets = calculateDailyTargets(profile);
+    const targets = calculateDailyTargets(profile, bodyComp);
     const daySteps = store.state.stepsByDate[selectedDate]?.totalSteps ?? 0;
     const stepMetrics = calculateStepMetrics(
       daySteps,
@@ -158,12 +171,11 @@ export default function App() {
   }, [
     selectedDate,
     store.state.profile,
+    bodyComp,
     store.state.stepsByDate,
     store.state.workoutsByDate,
     store.state.foodLogs,
   ]);
-
-  const latestBody = store.state.weightEntries[store.state.weightEntries.length - 1];
 
   const handleNavigate = (tab: AppTab) => {
     if (tab === 'steps') {
@@ -426,6 +438,7 @@ export default function App() {
                       foodLogs={store.state.foodLogs}
                       workoutsByDate={store.state.workoutsByDate}
                       weightEntries={store.state.weightEntries}
+                      cultAnalyses={store.state.cultAnalyses}
                       dailySummary={store.state.dailySummaries[selectedDate]}
                       onSaveDailySummary={store.saveDailySummary}
                       onNavigate={handleNavigate}
@@ -436,6 +449,7 @@ export default function App() {
                     <FoodTrackerView
                       selectedDate={selectedDate}
                       profile={store.state.profile}
+                      bodyComp={bodyComp}
                       allFoods={store.allFoods}
                       foodLogs={store.state.foodLogs}
                       onAddFoodLog={store.addFoodLog}
@@ -467,6 +481,7 @@ export default function App() {
                       profile={store.state.profile}
                       weightEntries={store.state.weightEntries}
                       cultAnalyses={store.state.cultAnalyses}
+                      foodLogs={store.state.foodLogs}
                       transformationPhotos={store.state.transformationPhotos}
                       onAddWeightEntry={store.addWeightEntry}
                       onDeleteWeightEntry={store.deleteWeightEntry}
@@ -481,6 +496,7 @@ export default function App() {
                   {activeTab === 'profile' && (
                     <ProfileView
                       profile={store.state.profile}
+                      bodyComp={bodyComp}
                       userEmail={store.user.email}
                       transformationCount={store.state.transformationPhotos.length}
                       onUpdateProfile={store.updateProfile}

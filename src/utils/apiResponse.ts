@@ -22,3 +22,24 @@ export async function readApiResponse<T>(response: Response, featureName: string
 
   return payload as T;
 }
+
+export function formatReadableError(err: unknown, fallback = 'Something went wrong.'): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string; operationType?: string; path?: string };
+      if (typeof parsed.error === 'string') {
+        const cleanErr = parsed.error.replace(/^FirebaseError:\s*/i, '');
+        if (parsed.path) {
+          const shortPath = parsed.path.split('/').slice(-2).join('/');
+          return `${cleanErr} (${parsed.operationType || 'save'} ${shortPath})`;
+        }
+        return cleanErr;
+      }
+    } catch {
+      // Fall through to raw string
+    }
+  }
+  return raw;
+}

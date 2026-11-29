@@ -21,6 +21,12 @@
   }
 }
 
+@media (max-width: 639px) {
+  html {
+    font-size: 15px;
+  }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

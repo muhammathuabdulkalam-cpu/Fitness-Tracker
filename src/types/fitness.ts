@@ -6,6 +6,8 @@ export type ActivityLevel =
   | 'moderately_active'
   | 'very_active';
 
+export type FitnessGoal = 'weight_loss' | 'maintenance' | 'muscle_gain';
+
 export interface UserProfile {
   name: string;
   email?: string;
@@ -15,6 +17,7 @@ export interface UserProfile {
   heightCm: number;
   currentWeightKg: number;
   goalWeightKg: number;
+  fitnessGoal?: FitnessGoal;
   activityLevel: ActivityLevel;
   dailyStepGoal: number;
   weeklyPaceKg: number; // e.g., -0.5 for fat loss, 0 maintain, +0.25 lean bulk
@@ -47,7 +50,6 @@ export type FoodUnit =
 
 export type MealType =
   | 'breakfast'
-  | 'morning_snack'
   | 'lunch'
   | 'evening_snack'
   | 'dinner';
@@ -180,7 +182,9 @@ export interface DailyStepsRecord {
 }
 
 export interface CultExtractedMetrics {
+  reportName?: string;
   weightKg?: number;
+  weightStatus?: string;
   bmi?: number;
   healthScore?: number;
   bodyType?: string;
@@ -188,8 +192,10 @@ export interface CultExtractedMetrics {
   bodyFatPercent?: number;
   fatMassKg?: number;
   muscleMassKg?: number;
+  muscleMassStatus?: string;
   skeletalMuscleKg?: number;
   skeletalMusclePercent?: number;
+  skeletalMuscleStatus?: string;
   leanBodyMassKg?: number;
   visceralFat?: number;
   subcutaneousFatKg?: number;
@@ -197,8 +203,10 @@ export interface CultExtractedMetrics {
   bodyWaterKg?: number;
   bodyWaterPercent?: number;
   boneMassKg?: number;
+  boneMassStatus?: string;
   proteinKg?: number;
   proteinPercent?: number;
+  othersKg?: number;
   bmrKcal?: number;
   metabolicAge?: number;
   idealWeightKg?: number;
@@ -206,15 +214,22 @@ export interface CultExtractedMetrics {
   fatControlKg?: number;
   muscleControlKg?: number;
   reportDate?: string;
+  reportTimestamp?: string;
+  reportFingerprint?: string;
   heightCm?: number;
   age?: number;
   gender?: string;
+  detectedFields?: string[];
+  originalUnits?: Record<string, string>;
+  validationWarnings?: string[];
 }
 
 export interface CultAnalysisResult {
   id: string;
   analyzedAt: string;
   fileName?: string;
+  reportFingerprint?: string;
+  verified?: boolean;
   extractedMetrics: CultExtractedMetrics;
   summary: string;
   goalRoadmap: {
@@ -248,18 +263,29 @@ export interface WeightEntry {
   bmi?: number;
   healthScore?: number;
   bodyType?: string;
+  healthEvaluation?: string;
   bodyFatPercent?: number;
+  fatMassKg?: number;
   muscleMassKg?: number;
   skeletalMuscleKg?: number;
   leanBodyMassKg?: number;
   boneMassKg?: number;
   visceralFat?: number;
   subcutaneousFatKg?: number;
+  bodyWaterKg?: number;
   bodyWaterPercent?: number;
+  proteinKg?: number;
   proteinPercent?: number;
+  othersKg?: number;
   bmrKcal?: number;
   metabolicAge?: number;
   idealWeightKg?: number;
+  weightControlKg?: number;
+  fatControlKg?: number;
+  muscleControlKg?: number;
+  reportTimestamp?: string;
+  reportFingerprint?: string;
+  manualOverride?: boolean;
   source: 'manual' | 'cult_scale';
   notes?: string;
 }

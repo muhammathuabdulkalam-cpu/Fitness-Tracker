@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Bar,
@@ -12,9 +12,22 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Dumbbell, Flame, Footprints, Scale, Sparkles, Utensils } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Dumbbell,
+  Flame,
+  Footprints,
+  Info,
+  Scale,
+  ShieldAlert,
+  Sparkles,
+  Utensils,
+} from 'lucide-react';
 import type {
   AppTab,
+  CultAnalysisResult,
   DailyCoachSummary,
   DailyStepsRecord,
   DailyWorkoutLog,
@@ -27,9 +40,11 @@ import {
   calculateDailyTargets,
   calculateStepMetrics,
   calculateWorkoutTotals,
+  extractBodyComposition,
   getRecentDates,
   round1,
 } from '../utils/fitnessMath';
+import { buildHealthMonitorReport, type AlertSeverity } from '../utils/healthMonitor';
 import { readApiResponse } from '../utils/apiResponse';
 
 interface OverviewViewProps {
@@ -39,12 +54,43 @@ interface OverviewViewProps {
   foodLogs: FoodLogEntry[];
   workoutsByDate: Record<string, DailyWorkoutLog>;
   weightEntries: WeightEntry[];
+  cultAnalyses: CultAnalysisResult[];
   dailySummary?: DailyCoachSummary;
   onSaveDailySummary: (date: string, summary: DailyCoachSummary) => void;
   onNavigate: (tab: AppTab) => void;
 }
 
 const CARD_SPRING = { duration: 0.32, ease: [0.16, 1, 0.3, 1] as const };
+
+const SEVERITY_STYLES: Record<
+  AlertSeverity,
+  { container: string; badge: string; label: string; Icon: React.ComponentType<{ className?: string }> }
+> = {
+  critical: {
+    container: 'bg-red-950/50 border-red-500/50',
+    badge: 'bg-red-600/25 text-red-200 border-red-500/50',
+    label: 'Critical',
+    Icon: ShieldAlert,
+  },
+  warning: {
+    container: 'bg-orange-950/40 border-orange-500/45',
+    badge: 'bg-orange-500/20 text-orange-200 border-orange-500/45',
+    label: 'Warning',
+    Icon: AlertTriangle,
+  },
+  advisory: {
+    container: 'bg-amber-950/35 border-amber-500/35',
+    badge: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+    label: 'Advisory',
+    Icon: Info,
+  },
+  informational: {
+    container: 'bg-emerald-950/25 border-emerald-500/30',
+    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    label: 'Informational',
+    Icon: CheckCircle2,
+  },
+};
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   selectedDate,
@@ -53,6 +99,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   foodLogs,
   workoutsByDate,
   weightEntries,
+  cultAnalyses,
   dailySummary,
   onSaveDailySummary,
   onNavigate,
@@ -60,14 +107,30 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [loadingReview, setLoadingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
-  const targets = calculateDailyTargets(profile);
-  const bmiInfo = calculateBMI(profile.currentWeightKg, profile.heightCm);
+  const sortedWeights = useMemo(
+    () => [...weightEntries].sort((a, b) => a.date.localeCompare(b.date)),
+    [weightEntries]
+  );
+  const latestWeightEntry = sortedWeights[sortedWeights.length - 1];
+  const latestCult = cultAnalyses[0] ?? null;
+
+  const bodyComp = useMemo(
+    () => extractBodyComposition(latestWeightEntry, latestCult, profile.currentWeightKg),
+    [latestWeightEntry, latestCult, profile.currentWeightKg]
+  );
+  const targets = useMemo(
+    () => calculateDailyTargets(profile, bodyComp),
+    [profile, bodyComp]
+  );
+
+  const latestWeightKg = latestWeightEntry?.weightKg ?? profile.currentWeightKg;
+  const bmiInfo = calculateBMI(latestWeightKg, profile.heightCm);
 
   const dayStepsRecord = stepsByDate[selectedDate];
   const stepsToday = dayStepsRecord?.totalSteps ?? 0;
   const stepMetrics = calculateStepMetrics(
     stepsToday,
-    profile.currentWeightKg,
+    latestWeightKg,
     profile.heightCm,
     profile.gender
   );
@@ -82,7 +145,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const dayWorkout = workoutsByDate[selectedDate];
   const workoutTotals = calculateWorkoutTotals(
     dayWorkout?.exercises ?? [],
-    profile.currentWeightKg
+    latestWeightKg
   );
   const hasPendingGymAI = Boolean(
     dayWorkout?.exercises.some(
@@ -92,19 +155,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const combinedBurnedKcal = stepMetrics.caloriesBurned + workoutTotals.caloriesBurned;
   const remainingIntakeKcal = targets.targetCalories - caloriesEaten;
+  const weightToGoal = round1(latestWeightKg - profile.goalWeightKg);
 
-  const latestWeight =
-    weightEntries.length > 0
-      ? weightEntries[weightEntries.length - 1]
-      : { weightKg: profile.currentWeightKg, date: selectedDate };
-  const weightToGoal = round1(latestWeight.weightKg - profile.goalWeightKg);
+  const monitorReport = useMemo(
+    () =>
+      buildHealthMonitorReport({
+        selectedDate,
+        profile,
+        targets,
+        bodyComp,
+        foodLogs,
+        weightEntries: sortedWeights,
+        stepsByDate,
+        workoutsByDate,
+        latestCultAnalysis: latestCult,
+      }),
+    [
+      selectedDate,
+      profile,
+      targets,
+      bodyComp,
+      foodLogs,
+      sortedWeights,
+      stepsByDate,
+      workoutsByDate,
+      latestCult,
+    ]
+  );
 
   const recentDates = getRecentDates(7);
   const weeklyChartData = recentDates.map((d) => {
     const label = d.slice(5);
     const st = stepsByDate[d]?.totalSteps ?? 0;
-    const stKcal = calculateStepMetrics(st, profile.currentWeightKg, profile.heightCm, profile.gender).caloriesBurned;
-    const wkKcal = calculateWorkoutTotals(workoutsByDate[d]?.exercises ?? [], profile.currentWeightKg).caloriesBurned;
+    const stKcal = calculateStepMetrics(st, latestWeightKg, profile.heightCm, profile.gender).caloriesBurned;
+    const wkKcal = calculateWorkoutTotals(workoutsByDate[d]?.exercises ?? [], latestWeightKg).caloriesBurned;
     const eaten = foodLogs.filter((f) => f.date === d).reduce((sum, f) => sum + f.calories, 0);
     return {
       date: label,
@@ -113,7 +197,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     };
   });
 
-  const weightChartData = weightEntries.slice(-14).map((w) => ({
+  const weightChartData = sortedWeights.slice(-14).map((w) => ({
     date: w.date.slice(5),
     weight: w.weightKg,
   }));
@@ -175,7 +259,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const stepPct = Math.min(100, Math.round((stepsToday / Math.max(1, profile.dailyStepGoal)) * 100));
   const intakePct = Math.min(100, Math.round((caloriesEaten / Math.max(1, targets.targetCalories)) * 100));
 
-  // Dual Concentric Athletic Rings (Steps outer crimson, Calories inner bright white/red)
   const outerR = 58;
   const outerCirc = 2 * Math.PI * outerR;
   const innerR = 44;
@@ -187,6 +270,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     { label: 'Fat', current: fatG, target: targets.fatG, barColor: 'bg-amber-500' },
     { label: 'Fiber', current: fiberG, target: targets.fiberG, barColor: 'bg-emerald-500' },
   ];
+
+  const { proteinStatus, alerts, recommendations, dayPhase } = monitorReport;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -201,6 +286,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div>
             <p className="text-xs text-zinc-400 tracking-[0.01em]">
               {profile.name} · BMI {bmiInfo.bmi} ({bmiInfo.category})
+              {latestWeightEntry?.bodyFatPercent != null ? ` · BF ${latestWeightEntry.bodyFatPercent}%` : ''}
             </p>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-0.5">
               Daily Burn &amp; Balance
@@ -219,9 +305,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         {/* Hero Visual Anchor: Animated Concentric Rings + Core Numbers */}
         <div className="mt-5 flex flex-col sm:flex-row items-center gap-6">
-          <div className="relative w-36 h-36 flex items-center justify-center shrink-0">
+          <div className="flex flex-col items-center gap-2 shrink-0">
+            <div className="relative w-36 h-36 flex items-center justify-center">
             <svg className="w-36 h-36 -rotate-90" viewBox="0 0 140 140" aria-hidden="true">
-              {/* Outer Track (Steps) */}
               <circle cx="70" cy="70" r={outerR} fill="none" stroke="#27272A" strokeWidth="9" />
               <motion.circle
                 cx="70"
@@ -236,7 +322,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 animate={{ strokeDashoffset: outerCirc * (1 - stepPct / 100) }}
                 transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
               />
-              {/* Inner Track (Calories Intake) */}
               <circle cx="70" cy="70" r={innerR} fill="none" stroke="#1F1F24" strokeWidth="7" />
               <motion.circle
                 cx="70"
@@ -253,18 +338,30 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[10px] text-zinc-400">Steps + Gym</span>
+              <span className="text-[10px] text-zinc-400">Food today</span>
               <span
-                className="text-lg font-bold font-mono tabular-nums text-white leading-tight"
-                data-testid="overview-ring-burned"
+                className="text-base sm:text-lg font-bold font-mono tabular-nums text-white leading-tight"
+                data-testid="overview-ring-food"
               >
-                {combinedBurnedKcal.toLocaleString()}
+                {caloriesEaten.toLocaleString()}
               </span>
-              <span className="text-[10px] font-mono text-red-400">kcal burned</span>
+              <span className="text-[9px] font-mono text-zinc-400">
+                of {targets.targetCalories.toLocaleString()} kcal
+              </span>
+            </div>
+            </div>
+            <div className="flex items-center gap-3 text-[10px] text-zinc-400" aria-label="Ring guide">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
+                Steps
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-zinc-100" aria-hidden="true" />
+                Food
+              </span>
             </div>
           </div>
 
-          {/* 2x2 Compact Mobile KPI Grid */}
           <div className="grid grid-cols-2 gap-3 w-full">
             <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3">
               <p className="text-[11px] text-zinc-400">Steps Today</p>
@@ -314,7 +411,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-white mt-0.5"
                 data-testid="overview-weight"
               >
-                {latestWeight.weightKg.toFixed(1)} <span className="text-xs font-normal text-zinc-400">kg</span>
+                {latestWeightKg.toFixed(1)} <span className="text-xs font-normal text-zinc-400">kg</span>
               </p>
               <p className="text-[10.5px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
                 {weightToGoal > 0
@@ -327,8 +424,41 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
+        {/* Personalized Metabolic Summary Strip */}
+        <div className="mt-4 pt-3.5 border-t border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">
+            <p className="text-[10px] text-zinc-400">Maintenance (TDEE)</p>
+            <p className="font-mono font-bold text-white mt-0.5">
+              {targets.maintenanceCalories.toLocaleString()} kcal
+            </p>
+          </div>
+          <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">
+            <p className="text-[10px] text-zinc-400">BMR ({targets.bmrMethod.split(' ')[0]})</p>
+            <p className="font-mono font-bold text-white mt-0.5">{targets.bmr.toLocaleString()} kcal</p>
+          </div>
+          <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">
+            <p className="text-[10px] text-zinc-400">Daily Target Delta</p>
+            <p className="font-mono font-bold text-emerald-400 mt-0.5">
+              {targets.dailyDeltaKcal < 0
+                ? `-${Math.abs(targets.dailyDeltaKcal)} kcal deficit`
+                : targets.dailyDeltaKcal > 0
+                ? `+${targets.dailyDeltaKcal} kcal surplus`
+                : 'Maintenance'}
+            </p>
+          </div>
+          <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">
+            <p className="text-[10px] text-zinc-400">Expected Pace</p>
+            <p className="font-mono font-bold text-white mt-0.5">
+              {targets.expectedWeeklyChangeKg > 0
+                ? `+${targets.expectedWeeklyChangeKg}`
+                : targets.expectedWeeklyChangeKg}{' '}
+              kg/wk
+            </p>
+          </div>
+        </div>
+
         {/* Thumb-Friendly Quick Jump Row */}
-        <div className="mt-5 pt-4 border-t border-white/[0.06] grid grid-cols-3 gap-2.5">
+        <div className="mt-4 pt-3.5 border-t border-white/[0.06] grid grid-cols-3 gap-2.5">
           <motion.button
             whileTap={{ scale: 0.96 }}
             type="button"
@@ -359,13 +489,77 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </motion.section>
 
-      {/* Macros & 7-Day Energy Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+      {/* Daily smart guidance, alerts, and recommendations in one compact card */}
+      <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-4" data-testid="health-monitoring-section">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-white">Today&apos;s Guidance</h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              {dayPhase.replace(/_/g, ' ')} · {monitorReport.completedMeals.length}/4 meals logged
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('food')}
+            className="min-h-[40px] px-2 text-xs font-medium text-red-400 hover:text-red-300 flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            Food Log <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#18181E] border border-white/[0.06] px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-white">Protein</p>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              {proteinStatus.consumedG}g of {proteinStatus.targetG}g · {proteinStatus.remainingG > 0 ? `${proteinStatus.remainingG}g to go` : 'target met'}
+            </p>
+          </div>
+          <div className="w-24 sm:w-32 h-2 rounded-full bg-zinc-700 overflow-hidden shrink-0" aria-label={`${proteinStatus.percentMet}% of protein target`}>
+            <div className="h-full rounded-full bg-red-500" style={{ width: `${Math.min(100, proteinStatus.percentMet)}%` }} />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {alerts.length === 0 && recommendations.length === 0 && proteinStatus.suggestions.length === 0 ? (
+            <p className="text-xs text-emerald-300">You&apos;re on track today. Keep following your daily targets.</p>
+          ) : null}
+          {alerts.slice(0, 2).map((alert) => {
+            const style = SEVERITY_STYLES[alert.severity];
+            const Icon = style.Icon;
+            return (
+              <div key={alert.id} data-severity={alert.severity} className={`rounded-2xl border px-3.5 py-3 space-y-1.5 ${style.container}`}>
+                <div className="flex items-center gap-2">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <h4 className="text-xs font-bold text-white">{alert.title}</h4>
+                </div>
+                <p className="text-xs text-zinc-300 leading-relaxed">{alert.action}</p>
+              </div>
+            );
+          })}
+          {recommendations.slice(0, 2).map((rec) => (
+            <div key={rec.id} className="flex gap-2.5 rounded-2xl bg-[#18181E] border border-white/[0.06] px-3.5 py-3">
+              <Sparkles className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-semibold text-white">{rec.title}</p>
+                <p className="text-xs text-zinc-400 leading-relaxed">{rec.action}</p>
+              </div>
+            </div>
+          ))}
+          {proteinStatus.remainingG > 0 && proteinStatus.suggestions.length > 0 && (
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Protein idea: {proteinStatus.suggestions.slice(0, 2).map((item) => `${item.name} (${item.proteinG}g)`).join(' or ')}.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* Daily macros */}
+      <div>
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ ...CARD_SPRING, delay: 0.05 }}
-          className="lg:col-span-5 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-4"
+          className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
             <div>
@@ -374,13 +568,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Target {targets.targetCalories.toLocaleString()} kcal · Goal {profile.goalWeightKg} kg
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('food')}
-              className="min-h-[40px] px-2 text-xs font-medium text-red-400 hover:text-red-300 flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              Food Log <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
 
           <div className="space-y-3.5">
@@ -409,16 +596,20 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </motion.section>
 
+      </div>
+
+      {/* 7-Day Energy Chart & Weight Trend + End-of-Day AI Coach */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ ...CARD_SPRING, delay: 0.1 }}
-          className="lg:col-span-7 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6"
+          className="lg:col-span-6 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6"
         >
           <div className="mb-4">
             <h3 className="text-base font-semibold text-white">7-Day Intake vs. Active Burn</h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              White: Calories Eaten · Red: Steps + Gym Burn · Dashed: Intake Goal
+              White: Calories Eaten · Red: Steps + Gym Burn · Dashed: Intake Goal ({targets.targetCalories} kcal)
             </p>
           </div>
           <div className="h-56 w-full">
@@ -443,16 +634,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </ResponsiveContainer>
           </div>
         </motion.section>
-      </div>
 
-      {/* Weight Trend & End-of-Day AI Coach */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <section className="lg:col-span-6 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-base font-semibold text-white">Weight Trend vs. Goal</h3>
               <p className="text-xs text-zinc-400 mt-0.5">
-                {latestWeight.weightKg.toFixed(1)} kg → {profile.goalWeightKg.toFixed(1)} kg · Est.{' '}
+                {latestWeightKg.toFixed(1)} kg → {profile.goalWeightKg.toFixed(1)} kg · Est.{' '}
                 {targets.estimatedWeeksToGoal === null
                   ? 'no pace set'
                   : `${targets.estimatedWeeksToGoal} wks`}
@@ -522,72 +710,73 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           )}
         </section>
-
-        <section className="lg:col-span-6 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
-              <div>
-                <h3 className="text-base font-semibold text-white">End-of-Day AI Coach</h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Reviews steps, gym sets, macros &amp; exact calorie deficit
-                </p>
-              </div>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                type="button"
-                onClick={handleGenerateDailyReview}
-                disabled={loadingReview}
-                className="min-h-[40px] px-4 py-2 text-xs font-semibold bg-red-600 text-white rounded-2xl hover:bg-red-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {loadingReview ? 'Analyzing...' : dailySummary ? 'Refresh' : 'Analyze Day'}
-              </motion.button>
-            </div>
-
-            {reviewError && (
-              <p className="mt-4 text-xs text-red-300 bg-red-950/50 border border-red-500/30 rounded-2xl px-3.5 py-2.5">
-                {reviewError}
-              </p>
-            )}
-
-            {dailySummary ? (
-              <div className="mt-4 space-y-3">
-                <p className="text-sm font-semibold text-white">{dailySummary.headline}</p>
-                <p className="text-sm text-zinc-300 leading-relaxed">{dailySummary.verdict}</p>
-                {dailySummary.highlights.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-red-400">Today&apos;s Highlights</p>
-                    <ul className="space-y-1 text-xs text-zinc-300 list-disc pl-4">
-                      {dailySummary.highlights.map((h, i) => (
-                        <li key={i}>{h}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {dailySummary.tomorrowPlan.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-zinc-200">Tomorrow&apos;s Plan</p>
-                    <ul className="space-y-1 text-xs text-zinc-300 list-disc pl-4">
-                      {dailySummary.tomorrowPlan.map((t, i) => (
-                        <li key={i}>{t}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="mt-4 flex items-start gap-3 text-sm text-zinc-300">
-                <Flame className="w-4 h-4 text-red-500 mt-0.5 shrink-0" />
-                <p className="leading-relaxed">
-                  Tap <strong className="text-white">Analyze Day</strong> once you finish your meals and gym session to review your{' '}
-                  <span className="font-mono tabular-nums text-white">{combinedBurnedKcal.toLocaleString()} kcal</span> combined Steps + Gym burn and{' '}
-                  <span className="font-mono tabular-nums text-white">{stepsToday.toLocaleString()}</span> steps.
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
       </div>
+
+      {/* End-of-Day AI Coach */}
+      <section className="bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
+            <div>
+              <h3 className="text-base font-semibold text-white">End-of-Day AI Coach</h3>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Reviews steps, gym sets, macros &amp; exact calorie deficit
+              </p>
+            </div>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              type="button"
+              onClick={handleGenerateDailyReview}
+              disabled={loadingReview}
+              className="min-h-[40px] px-4 py-2 text-xs font-semibold bg-red-600 text-white rounded-2xl hover:bg-red-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {loadingReview ? 'Analyzing...' : dailySummary ? 'Refresh' : 'Analyze Day'}
+            </motion.button>
+          </div>
+
+          {reviewError && (
+            <p className="mt-4 text-xs text-red-300 bg-red-950/50 border border-red-500/30 rounded-2xl px-3.5 py-2.5">
+              {reviewError}
+            </p>
+          )}
+
+          {dailySummary ? (
+            <div className="mt-4 space-y-3">
+              <p className="text-sm font-semibold text-white">{dailySummary.headline}</p>
+              <p className="text-sm text-zinc-300 leading-relaxed">{dailySummary.verdict}</p>
+              {dailySummary.highlights.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-red-400">Today&apos;s Highlights</p>
+                  <ul className="space-y-1 text-xs text-zinc-300 list-disc pl-4">
+                    {dailySummary.highlights.map((h, i) => (
+                      <li key={i}>{h}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {dailySummary.tomorrowPlan.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-zinc-200">Tomorrow&apos;s Plan</p>
+                  <ul className="space-y-1 text-xs text-zinc-300 list-disc pl-4">
+                    {dailySummary.tomorrowPlan.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-4 flex items-start gap-3 text-sm text-zinc-300">
+              <Flame className="w-4 h-4 text-red-500 mt-0.5 shrink-0" />
+              <p className="leading-relaxed">
+                Tap <strong className="text-white">Analyze Day</strong> once you finish your meals and gym session to review your{' '}
+                <span className="font-mono tabular-nums text-white">{combinedBurnedKcal.toLocaleString()} kcal</span> combined Steps + Gym burn and{' '}
+                <span className="font-mono tabular-nums text-white">{stepsToday.toLocaleString()}</span> steps.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 };

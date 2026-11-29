@@ -1,10 +1,13 @@
 import type {
   ActivityLevel,
+  CultAnalysisResult,
+  FitnessGoal,
   FoodCatalogItem,
   FoodUnit,
   Gender,
   NutritionPer100g,
   UserProfile,
+  WeightEntry,
   WorkoutExerciseLog,
 } from '../types/fitness';
 
@@ -68,6 +71,106 @@ export function calculateBMI(weightKg: number, heightCm: number): {
   return { bmi, category };
 }
 
+export interface BodyCompositionContext {
+  bodyFatPercent?: number;
+  leanBodyMassKg?: number;
+  muscleMassKg?: number;
+  skeletalMuscleKg?: number;
+  bmrKcal?: number;
+}
+
+export interface DailyTargetsResult {
+  bmr: number;
+  bmrMethod: 'Katch-McArdle (Body Composition)' | 'Mifflin-St Jeor';
+  tdee: number;
+  maintenanceCalories: number;
+  targetCalories: number;
+  dailyDeltaKcal: number;
+  requestedDailyDeltaKcal: number;
+  safetyCapped: boolean;
+  safetyNote: string | null;
+  expectedWeeklyChangeKg: number;
+  fitnessGoal: FitnessGoal;
+  proteinG: number;
+  proteinRangeMinG: number;
+  proteinRangeMaxG: number;
+  proteinBasis: string;
+  carbsG: number;
+  fatG: number;
+  fiberG: number;
+  estimatedWeeksToGoal: number | null;
+}
+
+/**
+ * Extracts the best verified body composition context from latest weight entry / Cult report.
+ * Only applies body composition that matches the current weight snapshot (or latest scale entry).
+ */
+export function extractBodyComposition(
+  latestWeight?: WeightEntry | null,
+  latestCult?: CultAnalysisResult | null,
+  currentWeightKg?: number
+): BodyCompositionContext | undefined {
+  const ext = latestCult?.extractedMetrics;
+  const refWeight = latestWeight?.weightKg ?? currentWeightKg;
+  const cultMatchesCurrent =
+    !ext?.weightKg || !refWeight || Math.abs(ext.weightKg - refWeight) <= 2.5;
+
+  const bodyFatPercent =
+    latestWeight?.bodyFatPercent ?? (cultMatchesCurrent ? ext?.bodyFatPercent : undefined);
+  let leanBodyMassKg =
+    latestWeight?.leanBodyMassKg ?? (cultMatchesCurrent ? ext?.leanBodyMassKg : undefined);
+
+  // If weight changed significantly since last LBM reading, scale LBM proportionally from bodyFatPercent if available
+  if (
+    bodyFatPercent !== undefined &&
+    bodyFatPercent > 3 &&
+    bodyFatPercent < 70 &&
+    refWeight &&
+    refWeight > 20 &&
+    !leanBodyMassKg
+  ) {
+    leanBodyMassKg = round1(refWeight * (1 - bodyFatPercent / 100));
+  }
+
+  const muscleMassKg =
+    latestWeight?.muscleMassKg ?? (cultMatchesCurrent ? ext?.muscleMassKg : undefined);
+  const skeletalMuscleKg =
+    latestWeight?.skeletalMuscleKg ?? (cultMatchesCurrent ? ext?.skeletalMuscleKg : undefined);
+  const bmrKcal = latestWeight?.bmrKcal ?? (cultMatchesCurrent ? ext?.bmrKcal : undefined);
+
+  if (
+    bodyFatPercent === undefined &&
+    leanBodyMassKg === undefined &&
+    muscleMassKg === undefined &&
+    skeletalMuscleKg === undefined &&
+    bmrKcal === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    bodyFatPercent,
+    leanBodyMassKg,
+    muscleMassKg,
+    skeletalMuscleKg,
+    bmrKcal,
+  };
+}
+
+export function resolveFitnessGoal(profile: UserProfile): FitnessGoal {
+  if (
+    profile.fitnessGoal === 'weight_loss' ||
+    profile.fitnessGoal === 'maintenance' ||
+    profile.fitnessGoal === 'muscle_gain'
+  ) {
+    return profile.fitnessGoal;
+  }
+  const weightDiff = profile.goalWeightKg - profile.currentWeightKg;
+  if (weightDiff < -0.2 || profile.weeklyPaceKg < -0.05) return 'weight_loss';
+  if (weightDiff > 0.2 || profile.weeklyPaceKg > 0.05) return 'muscle_gain';
+  return 'maintenance';
+}
+
 /**
  * Mifflin-St Jeor Basal Metabolic Rate (kcal/day)
  */
@@ -85,14 +188,55 @@ export function calculateBMR(
 }
 
 /**
- * Total Daily Energy Expenditure (baseline before explicit tracked workouts/extra steps)
+ * Body-composition-aware BMR: uses Katch-McArdle (370 + 21.6 * LBM) when Lean Body Mass
+ * or Body Fat % is available, otherwise falls back to Mifflin-St Jeor.
  */
-export function calculateTDEE(profile: UserProfile): number {
-  const bmr = calculateBMR(
+export function calculateBMRWithDetails(
+  weightKg: number,
+  heightCm: number,
+  age: number,
+  gender: Gender,
+  bodyComp?: BodyCompositionContext
+): {
+  bmr: number;
+  method: 'Katch-McArdle (Body Composition)' | 'Mifflin-St Jeor';
+  leanMassKg?: number;
+} {
+  let leanMassKg = bodyComp?.leanBodyMassKg;
+  if (
+    (leanMassKg === undefined || leanMassKg <= 10 || leanMassKg >= weightKg) &&
+    bodyComp?.bodyFatPercent !== undefined &&
+    bodyComp.bodyFatPercent > 3 &&
+    bodyComp.bodyFatPercent < 70 &&
+    weightKg > 20
+  ) {
+    leanMassKg = round1(weightKg * (1 - bodyComp.bodyFatPercent / 100));
+  }
+
+  if (leanMassKg !== undefined && leanMassKg > 15 && leanMassKg < weightKg) {
+    return {
+      bmr: Math.round(370 + 21.6 * leanMassKg),
+      method: 'Katch-McArdle (Body Composition)',
+      leanMassKg: round1(leanMassKg),
+    };
+  }
+
+  return {
+    bmr: calculateBMR(weightKg, heightCm, age, gender),
+    method: 'Mifflin-St Jeor',
+  };
+}
+
+/**
+ * Total Daily Energy Expenditure (activity factor already includes habitual workouts & steps).
+ */
+export function calculateTDEE(profile: UserProfile, bodyComp?: BodyCompositionContext): number {
+  const { bmr } = calculateBMRWithDetails(
     profile.currentWeightKg,
     profile.heightCm,
     profile.age,
-    profile.gender
+    profile.gender,
+    bodyComp
   );
   return Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] ?? 1.375));
 }
@@ -101,85 +245,175 @@ export function calculateTDEE(profile: UserProfile): number {
 export function normalizeWeeklyPaceForGoal(
   goalWeightKg: number,
   currentWeightKg: number,
-  weeklyPaceKg: number
+  weeklyPaceKg: number,
+  explicitGoal?: FitnessGoal
 ): number {
   const pace = Number.isFinite(weeklyPaceKg) ? weeklyPaceKg : 0;
+  if (explicitGoal === 'maintenance') return 0;
+
   const weightDiff = goalWeightKg - currentWeightKg;
-  const goalDirection = Math.abs(weightDiff) < 0.2 ? 0 : Math.sign(weightDiff);
+  let goalDirection = Math.abs(weightDiff) < 0.2 ? 0 : Math.sign(weightDiff);
+  if (explicitGoal === 'weight_loss') goalDirection = -1;
+  if (explicitGoal === 'muscle_gain') goalDirection = 1;
+
   const direction = goalDirection || Math.sign(pace);
   const supportedPaces = direction > 0 ? [0, 0.25, 0.5] : [0, 0.25, 0.5, 0.75];
   const paceMagnitude = Math.abs(pace);
-  const closestPace = supportedPaces.reduce((closest, pace) =>
-    Math.abs(pace - paceMagnitude) < Math.abs(closest - paceMagnitude) ? pace : closest
+  const closestPace = supportedPaces.reduce((closest, p) =>
+    Math.abs(p - paceMagnitude) < Math.abs(closest - paceMagnitude) ? p : closest
   );
   return direction * closestPace;
 }
 
 /**
- * Personalized Daily Nutrition Targets based on Goal Weight and Weekly Pace
- * 1 kg of body mass change ≈ 7700 kcal; goal direction selects deficit or surplus.
+ * Personalized Daily Nutrition Targets based on Personal Profile, Body Composition, Goal & Weekly Pace.
+ * 1 kg of body mass change ≈ 7700 kcal; applies safe calorie floor AND safe max deficit caps.
  */
-export function calculateDailyTargets(profile: UserProfile): {
-  bmr: number;
-  tdee: number;
-  targetCalories: number;
-  proteinG: number;
-  carbsG: number;
-  fatG: number;
-  fiberG: number;
-  estimatedWeeksToGoal: number | null;
-} {
-  const bmr = calculateBMR(
+export function calculateDailyTargets(
+  profile: UserProfile,
+  bodyComp?: BodyCompositionContext
+): DailyTargetsResult {
+  const bmrDetails = calculateBMRWithDetails(
     profile.currentWeightKg,
     profile.heightCm,
     profile.age,
-    profile.gender
+    profile.gender,
+    bodyComp
   );
-  const tdee = calculateTDEE(profile);
+  const bmr = bmrDetails.bmr;
+  const tdee = Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] ?? 1.375));
 
+  const fitnessGoal = resolveFitnessGoal(profile);
   const weightDiff = profile.goalWeightKg - profile.currentWeightKg;
-  const goalDirection = Math.abs(weightDiff) < 0.2 ? 0 : Math.sign(weightDiff);
-  const paceKgPerWeek = Math.abs(
-    normalizeWeeklyPaceForGoal(
-      profile.goalWeightKg,
-      profile.currentWeightKg,
-      profile.weeklyPaceKg
-    )
+  const goalDirection =
+    fitnessGoal === 'maintenance'
+      ? 0
+      : fitnessGoal === 'weight_loss'
+      ? -1
+      : fitnessGoal === 'muscle_gain'
+      ? 1
+      : Math.abs(weightDiff) < 0.2
+      ? 0
+      : Math.sign(weightDiff);
+
+  const normalizedPace = normalizeWeeklyPaceForGoal(
+    profile.goalWeightKg,
+    profile.currentWeightKg,
+    profile.weeklyPaceKg,
+    profile.fitnessGoal
   );
-  const dailyDelta =
+  const paceKgPerWeek = Math.abs(normalizedPace);
+
+  const requestedDailyDeltaKcal =
     goalDirection === 0 ? 0 : Math.round((goalDirection * paceKgPerWeek * 7700) / 7);
 
-  // Enforce a safe calorie floor while keeping cuts at or below maintenance.
-  const minFloor = profile.gender === 'female' ? 1200 : 1450;
-  // When maintenance is already below the usual floor, never turn a cut into a surplus.
+  // Enforce safe calorie floor AND maximum safe deficit/surplus caps
+  const minFloor = profile.gender === 'female' ? 1200 : profile.gender === 'other' ? 1325 : 1450;
   const targetFloor = goalDirection <= 0 ? Math.min(minFloor, tdee) : minFloor;
-  const targetCalories = Math.max(targetFloor, Math.round(tdee + dailyDelta));
+  const maxSafeDeficit = Math.min(1000, Math.round(tdee * 0.3));
+  const maxSafeSurplus = 550;
 
-  // Protein: 1.8g/kg goal weight during cut, 1.6g/kg during maintenance/gain (clamped sensibly)
-  const refWeight = Math.min(profile.currentWeightKg, Math.max(profile.goalWeightKg, 45));
-  const proteinMultiplier = weightDiff < -0.5 ? 1.85 : 1.65;
-  const proteinG = Math.round(Math.max(60, Math.min(240, refWeight * proteinMultiplier)));
+  let rawTarget = tdee + requestedDailyDeltaKcal;
+  let safetyCapped = false;
+  let safetyNote: string | null = null;
 
-  // Fat: 25% of target calories
-  const fatG = Math.round((targetCalories * 0.25) / 9);
+  if (goalDirection < 0) {
+    const minFromDeficitCap = tdee - maxSafeDeficit;
+    const effectiveMin = Math.max(targetFloor, minFromDeficitCap);
+    if (rawTarget < effectiveMin) {
+      rawTarget = effectiveMin;
+      safetyCapped = true;
+      safetyNote =
+        effectiveMin === targetFloor
+          ? `Calorie target floored at ${targetFloor.toLocaleString()} kcal/day to prevent under-eating and preserve metabolic health.`
+          : `Daily deficit safely capped at ${maxSafeDeficit} kcal/day (~30% below maintenance) to protect lean muscle mass.`;
+    }
+  } else if (goalDirection > 0 && requestedDailyDeltaKcal > maxSafeSurplus) {
+    rawTarget = tdee + maxSafeSurplus;
+    safetyCapped = true;
+    safetyNote = `Surplus capped at +${maxSafeSurplus} kcal/day for lean muscle gain without excess fat storage.`;
+  } else if (goalDirection === 0) {
+    rawTarget = tdee;
+  }
+
+  const targetCalories = Math.max(targetFloor, Math.round(rawTarget));
+  const dailyDeltaKcal = targetCalories - tdee;
+  const expectedWeeklyChangeKg = round2((dailyDeltaKcal * 7) / 7700);
+
+  // Personalized Protein Requirement (uses Lean Body Mass when available, otherwise reference body weight)
+  let proteinG: number;
+  let proteinRangeMinG: number;
+  let proteinRangeMaxG: number;
+  let proteinBasis: string;
+
+  if (bmrDetails.leanMassKg !== undefined) {
+    const lbm = bmrDetails.leanMassKg;
+    const mult =
+      fitnessGoal === 'weight_loss' ? 2.2 : fitnessGoal === 'muscle_gain' ? 2.0 : 1.8;
+    const minMult = mult - 0.2;
+    const maxMult = mult + 0.2;
+    proteinG = Math.round(Math.max(60, Math.min(240, lbm * mult)));
+    proteinRangeMinG = Math.round(Math.max(55, Math.min(220, lbm * minMult)));
+    proteinRangeMaxG = Math.round(Math.max(65, Math.min(250, lbm * maxMult)));
+    proteinBasis = `${lbm} kg lean body mass × ${mult} g/kg (${
+      fitnessGoal === 'weight_loss'
+        ? 'muscle preservation in deficit'
+        : fitnessGoal === 'muscle_gain'
+        ? 'hypertrophy support'
+        : 'lean mass maintenance'
+    })`;
+  } else {
+    const refWeight = Math.min(profile.currentWeightKg, Math.max(profile.goalWeightKg, 45));
+    const mult =
+      fitnessGoal === 'weight_loss' ? 1.85 : fitnessGoal === 'muscle_gain' ? 1.8 : 1.65;
+    const minMult = mult - 0.2;
+    const maxMult = mult + 0.2;
+    proteinG = Math.round(Math.max(60, Math.min(240, refWeight * mult)));
+    proteinRangeMinG = Math.round(Math.max(55, Math.min(220, refWeight * minMult)));
+    proteinRangeMaxG = Math.round(Math.max(65, Math.min(250, refWeight * maxMult)));
+    proteinBasis = `${round1(refWeight)} kg reference weight × ${mult} g/kg (${
+      fitnessGoal === 'weight_loss'
+        ? 'fat-loss muscle retention'
+        : fitnessGoal === 'muscle_gain'
+        ? 'muscle gain'
+        : 'maintenance'
+    })`;
+  }
+
+  // Fat: 25% of target calories (minimum ~35g for essential fatty acids/hormones)
+  const fatG = Math.max(35, Math.round((targetCalories * 0.25) / 9));
 
   // Carbs: remaining calories
   const remainingKcal = Math.max(200, targetCalories - proteinG * 4 - fatG * 9);
   const carbsG = Math.round(remainingKcal / 4);
-  const fiberG = profile.gender === 'female' ? 28 : 34;
 
+  // Fiber: evidence-based 14g per 1000 kcal (clamped 22-45g)
+  const fiberG = Math.round(Math.max(22, Math.min(45, (targetCalories / 1000) * 14)));
+
+  const effectivePace = Math.abs(expectedWeeklyChangeKg);
   const estimatedWeeksToGoal =
     Math.abs(weightDiff) < 0.2
       ? 0
-      : paceKgPerWeek > 0
-        ? Math.ceil(Math.abs(weightDiff) / paceKgPerWeek)
-        : null;
+      : effectivePace > 0.05
+      ? Math.ceil(Math.abs(weightDiff) / effectivePace)
+      : null;
 
   return {
     bmr,
+    bmrMethod: bmrDetails.method,
     tdee,
+    maintenanceCalories: tdee,
     targetCalories,
+    dailyDeltaKcal,
+    requestedDailyDeltaKcal,
+    safetyCapped,
+    safetyNote,
+    expectedWeeklyChangeKg,
+    fitnessGoal,
     proteinG,
+    proteinRangeMinG,
+    proteinRangeMaxG,
+    proteinBasis,
     carbsG,
     fatG,
     fiberG,
