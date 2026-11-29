@@ -259,9 +259,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const stepPct = Math.min(100, Math.round((stepsToday / Math.max(1, profile.dailyStepGoal)) * 100));
   const intakePct = Math.min(100, Math.round((caloriesEaten / Math.max(1, targets.targetCalories)) * 100));
 
-  const outerR = 58;
+  const outerR = 64;
   const outerCirc = 2 * Math.PI * outerR;
-  const innerR = 44;
+  const innerR = 49;
   const innerCirc = 2 * Math.PI * innerR;
 
   const macros = [
@@ -306,12 +306,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {/* Hero Visual Anchor: Animated Concentric Rings + Core Numbers */}
         <div className="mt-5 flex flex-col sm:flex-row items-center gap-6">
           <div className="flex flex-col items-center gap-2 shrink-0">
-            <div className="relative w-36 h-36 flex items-center justify-center">
-            <svg className="w-36 h-36 -rotate-90" viewBox="0 0 140 140" aria-hidden="true">
-              <circle cx="70" cy="70" r={outerR} fill="none" stroke="#27272A" strokeWidth="9" />
+            <div className="relative w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center">
+            <svg className="w-40 h-40 sm:w-44 sm:h-44 -rotate-90" viewBox="0 0 160 160" aria-hidden="true">
+              <circle cx="80" cy="80" r={outerR} fill="none" stroke="#27272A" strokeWidth="9" />
               <motion.circle
-                cx="70"
-                cy="70"
+                cx="80"
+                cy="80"
                 r={outerR}
                 fill="none"
                 stroke="#EF4444"
@@ -322,10 +322,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 animate={{ strokeDashoffset: outerCirc * (1 - intakePct / 100) }}
                 transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
               />
-              <circle cx="70" cy="70" r={innerR} fill="none" stroke="#1F1F24" strokeWidth="7" />
+              <circle cx="80" cy="80" r={innerR} fill="none" stroke="#1F1F24" strokeWidth="7" />
               <motion.circle
-                cx="70"
-                cy="70"
+                cx="80"
+                cy="80"
                 r={innerR}
                 fill="none"
                 stroke="#FAFAFA"
@@ -338,27 +338,35 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[10px] text-zinc-400">Food today</span>
+              <span className="text-[10px] text-zinc-400">Steps today</span>
               <span
-                className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-red-400 leading-tight"
-                data-testid="overview-ring-food"
+                className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-white leading-tight"
+                data-testid="overview-ring-steps"
               >
-                {caloriesEaten.toLocaleString()}
+                {stepsToday.toLocaleString()}
               </span>
-              <span className="text-[9px] font-mono text-zinc-400">
-                of {targets.targetCalories.toLocaleString()} kcal
+              <span className="text-[9px] font-mono tabular-nums text-zinc-400">
+                of {profile.dailyStepGoal.toLocaleString()} steps
               </span>
             </div>
             </div>
-            <div className="flex items-center gap-3 text-[10px] text-zinc-400" aria-label="Ring guide">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
-                Food
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-zinc-100" aria-hidden="true" />
-                Steps
-              </span>
+            <div className="grid grid-cols-2 gap-2 w-full max-w-[288px] text-[10px]" aria-label="Daily food and step progress">
+              <div className="min-w-0 rounded-xl bg-[#18181E] border border-white/[0.06] px-2 py-1.5">
+                <p className="flex items-center gap-1.5 text-zinc-400">
+                  <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" aria-hidden="true" />Food
+                </p>
+                <p className="mt-0.5 font-mono tabular-nums text-red-300 whitespace-nowrap">
+                  {caloriesEaten.toLocaleString()} / {targets.targetCalories.toLocaleString()} kcal
+                </p>
+              </div>
+              <div className="min-w-0 rounded-xl bg-[#18181E] border border-white/[0.06] px-2 py-1.5">
+                <p className="flex items-center gap-1.5 text-zinc-400">
+                  <span className="w-2 h-2 rounded-full bg-zinc-100 shrink-0" aria-hidden="true" />Steps
+                </p>
+                <p className="mt-0.5 font-mono tabular-nums text-zinc-200 whitespace-nowrap">
+                  {stepsToday.toLocaleString()} / {profile.dailyStepGoal.toLocaleString()}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -371,22 +379,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               >
                 {stepsToday.toLocaleString()}
               </p>
-              <p className="text-[10.5px] font-mono tabular-nums text-red-400 mt-0.5 truncate">
-                {stepMetrics.distanceKm} km · {stepMetrics.caloriesBurned} kcal
+              <p className="text-[10px] font-mono tabular-nums text-red-400 mt-0.5">
+                of {profile.dailyStepGoal.toLocaleString()} · {stepMetrics.distanceKm} km
               </p>
             </div>
 
             <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3">
-              <p className="text-[11px] text-zinc-400">Burned (Steps+Gym)</p>
+              <p className="text-[11px] text-zinc-400">Total Active Burn</p>
               <p
                 className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-white mt-0.5"
                 data-testid="overview-calories-burned"
               >
-                {combinedBurnedKcal.toLocaleString()}
+                {combinedBurnedKcal.toLocaleString()} <span className="text-xs font-normal text-zinc-400">kcal</span>
               </p>
-              <p className="text-[10.5px] font-mono tabular-nums text-red-400 mt-0.5 truncate">
-                Steps {stepMetrics.caloriesBurned} + Gym {workoutTotals.caloriesBurned}
-                {hasPendingGymAI ? ' (AI pending)' : ''}
+              <p className="text-[10px] font-mono tabular-nums text-red-400 mt-0.5 leading-snug">
+                Steps {stepMetrics.caloriesBurned} kcal · Gym {workoutTotals.caloriesBurned} kcal
+                {hasPendingGymAI ? ' · Gym estimate updating' : ''}
               </p>
             </div>
 

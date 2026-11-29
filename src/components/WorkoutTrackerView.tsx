@@ -1905,7 +1905,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
 
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-[#18181E] border border-red-500/25 rounded-xl px-2.5 py-1.5">
-            <p className="text-[10px] text-zinc-400">Burn (AI)</p>
+            <p className="text-[10px] leading-tight text-zinc-400">Gym Calories Burned</p>
             <p className="text-sm sm:text-lg font-bold font-mono tabular-nums text-red-400" data-testid="workout-calories-burned">
               {totals.caloriesBurned} <span className="text-[10px] font-normal text-zinc-400">kcal</span>
             </p>

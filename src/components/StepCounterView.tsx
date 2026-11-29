@@ -588,9 +588,12 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
                   </p>
                 </div>
                 <div className="bg-[#18181E] border border-white/[0.06] rounded-2xl p-3">
-                  <p className="text-[11px] text-zinc-400">Day Dist / Burn</p>
-                  <p className="text-xs sm:text-sm font-semibold font-mono tabular-nums text-zinc-100 mt-1 whitespace-nowrap">
-                    {dayTotalMetrics.distanceKm} km · {dayTotalMetrics.caloriesBurned} kcal
+                  <p className="text-[11px] text-zinc-400">Today&apos;s Step Calories</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-red-400 mt-0.5">
+                    {dayTotalMetrics.caloriesBurned} <span className="text-[10px] font-normal text-zinc-400">kcal</span>
+                  </p>
+                  <p className="text-[10px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                    {dayTotalMetrics.distanceKm} km walked
                   </p>
                 </div>
               </div>
