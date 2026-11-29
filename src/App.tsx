@@ -417,6 +417,7 @@ export default function App() {
                   stepsByDate={store.state.stepsByDate}
                   onAddSession={store.addStepsSession}
                   onDeleteSession={store.deleteStepsSession}
+                  onCreatePairCode={store.createStepTrackerPairing}
                 />
               </div>
             )}

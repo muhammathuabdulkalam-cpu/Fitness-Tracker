@@ -110,12 +110,18 @@ service cloud.firestore {
 
     function isValidDailySteps(data, userId, dateId) {
       return data.keys().hasAll(['userId', 'date', 'totalSteps', 'sessions', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['userId', 'date', 'totalSteps', 'sessions', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'date', 'totalSteps', 'sessions', 'createdAt', 'updatedAt',
+          'mobileSteps', 'trackerActive', 'lastDeviceSyncAt'
+        ]) &&
         data.userId is string && data.userId == request.auth.uid && data.userId == userId &&
         isValidDateStr(data.date) && data.date == dateId &&
         data.totalSteps is number && data.totalSteps >= 0 && data.totalSteps <= 300000 &&
         data.sessions is list && data.sessions.size() <= 100 &&
         (data.sessions.size() == 0 || data.sessions[0] is map) &&
+        (!('mobileSteps' in data) || (data.mobileSteps is number && data.mobileSteps >= 0 && data.mobileSteps <= 300000)) &&
+        (!('trackerActive' in data) || data.trackerActive is bool) &&
+        (!('lastDeviceSyncAt' in data) || data.lastDeviceSyncAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -376,7 +382,9 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().date == existing().date &&
           hasValidUpdateTimestamps(incoming(), existing()) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['totalSteps', 'sessions', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'totalSteps', 'sessions', 'updatedAt', 'mobileSteps', 'trackerActive', 'lastDeviceSyncAt'
+          ]) &&
           userDocExists(userId);
         allow delete: if isOwner(userId) && isValidId(dateId) && userDocExists(userId);
       }

@@ -1,0 +1,40 @@
+name: Build AfzyFit Step Tracker
+
+on:
+  push:
+    tags:
+      - 'step-tracker-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install app dependencies
+        run: npm ci --prefix mobile
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --clean
+        working-directory: mobile
+      - name: Build installable APK
+        run: ./gradlew --no-daemon assembleDebug
+        working-directory: mobile/android
+      - name: Prepare release file
+        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk afzyfit-step-tracker.apk
+      - name: Publish APK
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AfzyFit Step Tracker ${{ github.ref_name }}
+          generate_release_notes: true
+          files: afzyfit-step-tracker.apk

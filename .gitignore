@@ -2,6 +2,9 @@ node_modules/
 build/
 dist/
 coverage/
+mobile/android/
+mobile/ios/
+mobile/.expo/
 .DS_Store
 *.log
 .firebase/

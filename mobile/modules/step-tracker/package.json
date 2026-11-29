@@ -1,0 +1,9 @@
+{
+  "name": "expo-step-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

@@ -5,6 +5,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import {
   collection,
   deleteDoc,
@@ -13,6 +14,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -25,6 +27,7 @@ import {
   auth,
   db,
   deleteStoredImageIfAny,
+  functions,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -189,8 +192,6 @@ export function useFitnessStore() {
     throw runtimeError;
   }
 
-  const stepsRef = useRef(stepsByDate);
-  stepsRef.current = stepsByDate;
   const workoutsRef = useRef(workoutsByDate);
   workoutsRef.current = workoutsByDate;
   const summariesRef = useRef(dailySummaries);
@@ -335,6 +336,15 @@ export function useFitnessStore() {
             date,
             totalSteps: Number(d.totalSteps ?? 0),
             sessions: Array.isArray(d.sessions) ? (d.sessions as StepSession[]) : [],
+            mobileSteps: Number(d.mobileSteps ?? 0),
+            trackerActive: d.trackerActive === true,
+            lastDeviceSyncAt:
+              typeof d.lastDeviceSyncAt === 'string'
+                ? d.lastDeviceSyncAt
+                : d.lastDeviceSyncAt &&
+                    typeof (d.lastDeviceSyncAt as { toDate?: () => Date }).toDate === 'function'
+                  ? (d.lastDeviceSyncAt as { toDate: () => Date }).toDate().toISOString()
+                  : undefined,
           };
         }
         setStepsByDate(next);
@@ -582,34 +592,42 @@ export function useFitnessStore() {
     async (date: string, session: StepSession) => {
       if (!user) return;
       const uid = user.uid;
-      const existing = stepsRef.current[date];
       const safeSession: StepSession = { ...session };
-      const updatedSessions = [safeSession, ...(existing?.sessions ?? [])].slice(0, 100);
-      const totalSteps = Math.min(
-        300000,
-        updatedSessions.reduce((acc, s) => acc + Math.max(0, Math.round(s.steps)), 0)
-      );
       const path = `users/${uid}/steps/${date}`;
       const refDoc = doc(db, 'users', uid, 'steps', date);
+      let operation = OperationType.UPDATE;
       try {
-        if (existing) {
-          await updateDoc(refDoc, {
-            totalSteps,
-            sessions: stripUndefined(updatedSessions),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(refDoc, {
-            userId: uid,
-            date,
-            totalSteps,
-            sessions: stripUndefined(updatedSessions),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+        await runTransaction(db, async (transaction) => {
+          const snapshot = await transaction.get(refDoc);
+          const data = snapshot.data();
+          const existingSessions = Array.isArray(data?.sessions) ? (data.sessions as StepSession[]) : [];
+          const updatedSessions = [safeSession, ...existingSessions].slice(0, 100);
+          const mobileSteps = Math.max(0, Math.round(Number(data?.mobileSteps ?? 0)));
+          const sessionSteps = updatedSessions.reduce(
+            (acc, item) => acc + Math.max(0, Math.round(Number(item.steps) || 0)),
+            0
+          );
+          const totalSteps = Math.min(300000, mobileSteps + sessionSteps);
+          if (snapshot.exists()) {
+            transaction.update(refDoc, {
+              totalSteps,
+              sessions: stripUndefined(updatedSessions),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            operation = OperationType.CREATE;
+            transaction.set(refDoc, {
+              userId: uid,
+              date,
+              totalSteps,
+              sessions: stripUndefined(updatedSessions),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
       } catch (err) {
-        handleFirestoreError(err, existing ? OperationType.UPDATE : OperationType.CREATE, path);
+        handleFirestoreError(err, operation, path);
       }
     },
     [user]
@@ -619,16 +637,25 @@ export function useFitnessStore() {
     async (date: string, sessionId: string) => {
       if (!user) return;
       const uid = user.uid;
-      const existing = stepsRef.current[date];
-      if (!existing) return;
-      const updatedSessions = existing.sessions.filter((s) => s.id !== sessionId);
-      const totalSteps = updatedSessions.reduce((acc, s) => acc + s.steps, 0);
       const path = `users/${uid}/steps/${date}`;
+      const refDoc = doc(db, 'users', uid, 'steps', date);
       try {
-        await updateDoc(doc(db, 'users', uid, 'steps', date), {
-          totalSteps,
-          sessions: stripUndefined(updatedSessions),
-          updatedAt: serverTimestamp(),
+        await runTransaction(db, async (transaction) => {
+          const snapshot = await transaction.get(refDoc);
+          if (!snapshot.exists()) return;
+          const data = snapshot.data();
+          const existingSessions = Array.isArray(data.sessions) ? (data.sessions as StepSession[]) : [];
+          const updatedSessions = existingSessions.filter((item) => item.id !== sessionId);
+          const mobileSteps = Math.max(0, Math.round(Number(data.mobileSteps ?? 0)));
+          const sessionSteps = updatedSessions.reduce(
+            (acc, item) => acc + Math.max(0, Math.round(Number(item.steps) || 0)),
+            0
+          );
+          transaction.update(refDoc, {
+            totalSteps: Math.min(300000, mobileSteps + sessionSteps),
+            sessions: stripUndefined(updatedSessions),
+            updatedAt: serverTimestamp(),
+          });
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
@@ -636,6 +663,16 @@ export function useFitnessStore() {
     },
     [user]
   );
+
+  const createStepTrackerPairing = useCallback(async () => {
+    if (!user) throw new Error('Sign in before pairing the step tracker app.');
+    const createPairing = httpsCallable<Record<string, never>, { code: string; expiresAtMs: number }>(
+      functions,
+      'createStepTrackerPairing'
+    );
+    const result = await createPairing({});
+    return result.data;
+  }, [user]);
 
   const addFoodLog = useCallback(
     async (entry: FoodLogEntry) => {
@@ -1187,6 +1224,7 @@ export function useFitnessStore() {
     authError,
     signInWithGoogle,
     signOutUser,
+    createStepTrackerPairing,
     state,
     allFoods,
     allExercises,

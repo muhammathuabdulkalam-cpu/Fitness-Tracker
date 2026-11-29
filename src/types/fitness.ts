@@ -179,6 +179,9 @@ export interface DailyStepsRecord {
   date: string;
   totalSteps: number;
   sessions: StepSession[];
+  mobileSteps?: number;
+  trackerActive?: boolean;
+  lastDeviceSyncAt?: string;
 }
 
 export interface CultExtractedMetrics {
