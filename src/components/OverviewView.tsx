@@ -340,7 +340,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
                 <span className="text-[10px] font-semibold text-red-400">Steps</span>
                 <span
-                  className="text-[11px] font-bold font-mono tabular-nums text-red-400 leading-tight whitespace-nowrap"
+                  className="text-[9px] font-bold font-mono tabular-nums text-red-400 leading-tight whitespace-nowrap"
                   data-testid="overview-ring-steps"
                 >
                   {stepsToday.toLocaleString()} / {profile.dailyStepGoal.toLocaleString()}
@@ -348,7 +348,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <span className="w-14 border-t border-white/10 my-1" aria-hidden="true" />
                 <span className="text-[10px] font-semibold text-zinc-300">Food</span>
                 <span
-                  className="text-[10px] font-mono tabular-nums text-white leading-tight whitespace-nowrap"
+                  className="text-[8px] font-mono tabular-nums text-white leading-tight whitespace-nowrap"
                   data-testid="overview-ring-food"
                 >
                   {caloriesEaten.toLocaleString()} / {targets.targetCalories.toLocaleString()} kcal
