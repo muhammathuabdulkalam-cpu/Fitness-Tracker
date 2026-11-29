@@ -319,7 +319,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 strokeLinecap="round"
                 strokeDasharray={outerCirc}
                 initial={{ strokeDashoffset: outerCirc }}
-                animate={{ strokeDashoffset: outerCirc * (1 - stepPct / 100) }}
+                animate={{ strokeDashoffset: outerCirc * (1 - intakePct / 100) }}
                 transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
               />
               <circle cx="70" cy="70" r={innerR} fill="none" stroke="#1F1F24" strokeWidth="7" />
@@ -333,14 +333,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 strokeLinecap="round"
                 strokeDasharray={innerCirc}
                 initial={{ strokeDashoffset: innerCirc }}
-                animate={{ strokeDashoffset: innerCirc * (1 - intakePct / 100) }}
+                animate={{ strokeDashoffset: innerCirc * (1 - stepPct / 100) }}
                 transition={{ duration: 0.8, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
               <span className="text-[10px] text-zinc-400">Food today</span>
               <span
-                className="text-base sm:text-lg font-bold font-mono tabular-nums text-white leading-tight"
+                className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-red-400 leading-tight"
                 data-testid="overview-ring-food"
               >
                 {caloriesEaten.toLocaleString()}
@@ -353,11 +353,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="flex items-center gap-3 text-[10px] text-zinc-400" aria-label="Ring guide">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
-                Steps
+                Food
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-zinc-100" aria-hidden="true" />
-                Food
+                Steps
               </span>
             </div>
           </div>
