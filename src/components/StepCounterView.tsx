@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Download, Link2, Plus, Smartphone, Trash2 } from 'lucide-react';
+import { Activity, Check, Copy, Download, Link2, Plus, Smartphone, Trash2 } from 'lucide-react';
 import type { DailyStepsRecord, StepSession, UserProfile } from '../types/fitness';
 import { calculateStepMetrics, getRecentDates } from '../utils/fitnessMath';
 
@@ -47,6 +47,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
   const [manualStepsInput, setManualStepsInput] = useState('');
   const [manualMinutesInput, setManualMinutesInput] = useState('20');
   const [pairCode, setPairCode] = useState<{ code: string; expiresAtMs: number } | null>(null);
+  const [pairCodeCopied, setPairCodeCopied] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [savingManual, setSavingManual] = useState(false);
@@ -75,6 +76,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
 
   const handlePair = async () => {
     setPairing(true);
+    setPairCodeCopied(false);
     setMessage(null);
     try {
       setPairCode(await onCreatePairCode());
@@ -82,6 +84,17 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
       setMessage(error instanceof Error ? error.message : 'Could not create a pairing code.');
     } finally {
       setPairing(false);
+    }
+  };
+
+  const handleCopyPairCode = async () => {
+    if (!pairCode) return;
+    try {
+      await navigator.clipboard.writeText(pairCode.code);
+      setPairCodeCopied(true);
+      window.setTimeout(() => setPairCodeCopied(false), 1800);
+    } catch {
+      setMessage('Could not copy the code. Please select and copy it manually.');
     }
   };
 
@@ -188,7 +201,19 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
             {pairCode && expiresIn > 0 && (
               <div className="mt-3 rounded-xl border border-red-500/30 bg-red-950/20 px-3 py-2.5">
                 <p className="text-[10px] uppercase tracking-wide text-zinc-400">Enter this one-time code in the app · expires in {Math.floor(expiresIn / 60)}:{String(expiresIn % 60).padStart(2, '0')}</p>
-                <p className="mt-1 font-mono text-lg font-bold tracking-[0.16em] text-white" data-testid="step-tracker-pair-code">{formattedCode}</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <p className="font-mono text-lg font-bold tracking-[0.16em] text-white" data-testid="step-tracker-pair-code">{formattedCode}</p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPairCode()}
+                    aria-label={pairCodeCopied ? 'Pairing code copied' : 'Copy pairing code'}
+                    title={pairCodeCopied ? 'Copied' : 'Copy code'}
+                    className="min-h-9 min-w-9 px-2 rounded-lg bg-[#18181E] border border-white/10 text-zinc-300 hover:text-white hover:border-red-500/50 flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    {pairCodeCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    <span className="text-[10px]">{pairCodeCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
               </div>
             )}
             {trackerIsFresh && (

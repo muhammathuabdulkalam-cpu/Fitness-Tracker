@@ -175,7 +175,7 @@ public final class StepTrackerModule: Module {
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
-      let body: [String: Any] = ["data": ["date": date, "steps": steps, "trackerActive": active]]
+      let body: [String: Any] = ["date": date, "steps": steps, "trackerActive": active]
       request.httpBody = try? JSONSerialization.data(withJSONObject: body)
       URLSession.shared.dataTask(with: request) { _, response, syncError in
         let status = (response as? HTTPURLResponse)?.statusCode ?? 500

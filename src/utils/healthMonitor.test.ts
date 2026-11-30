@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateBMRWithDetails,
+  calculateDailyTargets,
+  extractBodyComposition,
+} from './fitnessMath';
+import { buildHealthMonitorReport } from './healthMonitor';
+import type { FoodLogEntry, UserProfile, WeightEntry } from '../types/fitness';
+
+const afzalProfile: UserProfile = {
+  name: 'Afzal',
+  age: 24,
+  gender: 'male',
+  heightCm: 178,
+  currentWeightKg: 91,
+  goalWeightKg: 75,
+  fitnessGoal: 'weight_loss',
+  activityLevel: 'moderately_active',
+  dailyStepGoal: 10000,
+  weeklyPaceKg: -0.5,
+};
+
+const afzalCultWeight: WeightEntry = {
+  id: 'weight-2026-11-29',
+  date: '2026-11-29',
+  weightKg: 91,
+  bmi: 28.7,
+  bodyFatPercent: 25.5,
+  muscleMassKg: 61,
+  skeletalMuscleKg: 35.2,
+  leanBodyMassKg: 67.8,
+  visceralFat: 11,
+  bmrKcal: 1890,
+  source: 'cult_scale',
+};
+
+test('BMR switches between Katch-McArdle (with body comp) and Mifflin-St Jeor (without)', () => {
+  const withComp = calculateBMRWithDetails(91, 178, 24, 'male', { leanBodyMassKg: 67.8 });
+  assert.equal(withComp.method, 'Katch-McArdle (Body Composition)');
+  // 370 + 21.6 * 67.8 = 1834.48 -> 1834
+  assert.equal(withComp.bmr, 1834);
+
+  const withoutComp = calculateBMRWithDetails(91, 178, 24, 'male');
+  assert.equal(withoutComp.method, 'Mifflin-St Jeor');
+  // 10*91 + 6.25*178 - 5*24 + 5 = 910 + 1112.5 - 120 + 5 = 1908
+  assert.equal(withoutComp.bmr, 1908);
+});
+
+test('Dynamic weight, weekly pace, and goal changes recalculate BMR, TDEE, target calories, and protein', () => {
+  const comp91 = extractBodyComposition(afzalCultWeight, null, 91);
+  const targets91 = calculateDailyTargets(afzalProfile, comp91);
+
+  // When weight drops to 82 kg without LBM override (using BF 22%), BMR and TDEE must drop
+  const targets82 = calculateDailyTargets(
+    { ...afzalProfile, currentWeightKg: 82 },
+    { bodyFatPercent: 22 }
+  );
+  assert.ok(targets82.bmr < targets91.bmr);
+  assert.ok(targets82.tdee < targets91.tdee);
+  assert.ok(targets82.targetCalories < targets91.targetCalories);
+
+  // Weekly pace change updates deficit accurately
+  const mildCut = calculateDailyTargets({ ...afzalProfile, weeklyPaceKg: -0.25 }, comp91);
+  const fastCut = calculateDailyTargets({ ...afzalProfile, weeklyPaceKg: -0.75 }, comp91);
+  assert.ok(fastCut.targetCalories < mildCut.targetCalories);
+  assert.equal(mildCut.dailyDeltaKcal, -275);
+  assert.equal(fastCut.dailyDeltaKcal, -825);
+
+  // Safety deficit cap prevents extreme deficit on smaller TDEE
+  const smallProfile: UserProfile = {
+    ...afzalProfile,
+    gender: 'female',
+    heightCm: 158,
+    currentWeightKg: 58,
+    goalWeightKg: 52,
+    activityLevel: 'sedentary',
+    weeklyPaceKg: -0.75,
+  };
+  const capped = calculateDailyTargets(smallProfile);
+  assert.equal(capped.safetyCapped, true);
+  assert.ok(capped.targetCalories >= 1200);
+
+  // Maintenance & muscle gain goals
+  const maintain = calculateDailyTargets({ ...afzalProfile, fitnessGoal: 'maintenance', weeklyPaceKg: 0 }, comp91);
+  assert.equal(maintain.targetCalories, maintain.tdee);
+  assert.equal(maintain.dailyDeltaKcal, 0);
+
+  const bulk = calculateDailyTargets(
+    { ...afzalProfile, fitnessGoal: 'muscle_gain', goalWeightKg: 95, weeklyPaceKg: 0.25 },
+    comp91
+  );
+  assert.ok(bulk.targetCalories > bulk.tdee);
+});
+
+test('Morning single egg entry does NOT trigger a premature crash-diet warning', () => {
+  const comp = extractBodyComposition(afzalCultWeight, null, 91);
+  const targets = calculateDailyTargets(afzalProfile, comp);
+
+  const eggBreakfast: FoodLogEntry = {
+    id: 'egg-1',
+    date: '2026-11-29',
+    meal: 'breakfast',
+    foodId: 'boiled-egg',
+    foodName: 'Boiled Whole Egg',
+    category: 'Protein',
+    unit: 'piece',
+    quantity: 1,
+    gramsEquivalent: 50,
+    calories: 78,
+    protein: 6.3,
+    carbs: 0.6,
+    fat: 5.3,
+    fiber: 0,
+    per100g: { calories: 155, protein: 12.6, carbs: 1.1, fat: 10.6, fiber: 0 },
+    unitWeights: { piece: 50 },
+    timestamp: '2026-11-29T09:00:00.000Z',
+  };
+
+  const report = buildHealthMonitorReport({
+    selectedDate: '2026-11-29',
+    now: new Date('2026-11-29T09:30:00'),
+    profile: afzalProfile,
+    targets,
+    bodyComp: comp,
+    foodLogs: [eggBreakfast],
+    weightEntries: [afzalCultWeight],
+    stepsByDate: {},
+    workoutsByDate: {},
+  });
+
+  assert.equal(report.dayPhase, 'morning');
+  assert.ok(!report.alerts.some((a) => a.severity === 'critical' || a.severity === 'warning'));
+  assert.equal(report.alerts[0].severity, 'informational');
+  assert.deepEqual(report.remainingMeals, ['lunch', 'evening_snack', 'dinner']);
+  assert.equal(report.proteinStatus.targetG, 149);
+  assert.equal(report.proteinStatus.remainingG, 142.7);
+  assert.ok(report.proteinStatus.suggestions.length > 0);
+});
+
+test('Genuinely inadequate end-of-day calorie and protein intake triggers crash-diet & protein warnings', () => {
+  const comp = extractBodyComposition(afzalCultWeight, null, 91);
+  const targets = calculateDailyTargets(afzalProfile, comp);
+
+  const tinyDinner: FoodLogEntry = {
+    id: 'tiny-1',
+    date: '2026-11-29',
+    meal: 'dinner',
+    foodId: 'soup-1',
+    foodName: 'Clear Veg Soup',
+    category: 'Snack',
+    unit: 'bowl',
+    quantity: 2,
+    gramsEquivalent: 400,
+    calories: 650,
+    protein: 22,
+    carbs: 110,
+    fat: 12,
+    fiber: 8,
+    per100g: { calories: 162.5, protein: 5.5, carbs: 27.5, fat: 3, fiber: 2 },
+    unitWeights: { bowl: 200 },
+    timestamp: '2026-11-29T21:15:00.000Z',
+  };
+
+  const report = buildHealthMonitorReport({
+    selectedDate: '2026-11-29',
+    now: new Date('2026-11-29T21:30:00'),
+    profile: afzalProfile,
+    targets,
+    bodyComp: comp,
+    foodLogs: [tinyDinner],
+    weightEntries: [afzalCultWeight],
+    stepsByDate: {},
+    workoutsByDate: {},
+  });
+
+  assert.equal(report.dayPhase, 'end_of_day');
+  assert.ok(report.alerts.some((a) => a.severity === 'critical' && a.category === 'crash_diet'));
+  assert.ok(report.alerts.some((a) => a.severity === 'warning' && a.category === 'protein'));
+});
+
+test('Rapid weight loss triggers immediate critical warning even in the morning', () => {
+  const comp = extractBodyComposition(afzalCultWeight, null, 91);
+  const targets = calculateDailyTargets(afzalProfile, comp);
+
+  const rapidEntries: WeightEntry[] = [
+    { id: 'w1', date: '2026-11-22', weightKg: 93.5, muscleMassKg: 62.0, source: 'cult_scale' },
+    { id: 'w2', date: '2026-11-29', weightKg: 91.0, muscleMassKg: 60.5, source: 'cult_scale' },
+  ];
+
+  const report = buildHealthMonitorReport({
+    selectedDate: '2026-11-29',
+    now: new Date('2026-11-29T09:00:00'),
+    profile: afzalProfile,
+    targets,
+    bodyComp: comp,
+    foodLogs: [],
+    weightEntries: rapidEntries,
+    stepsByDate: {},
+    workoutsByDate: {},
+  });
+
+  assert.ok(report.alerts.some((a) => a.id === 'rapid-weight-loss' && a.severity === 'critical'));
+  assert.ok(report.alerts.some((a) => a.id === 'muscle-loss-trend' && a.severity === 'warning'));
+});
+

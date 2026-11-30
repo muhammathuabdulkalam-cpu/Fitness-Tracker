@@ -403,7 +403,7 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
   const [weeklyCustomName, setWeeklyCustomName] = useState('');
 
   // --- UNIFIED RECORDS VIEWER (Table | Day Cards | Week Chart | Month Calendar) ---
-  const [recordsTab, setRecordsTab] = useState<'table' | 'day' | 'week' | 'month'>('table');
+  const [recordsTab, setRecordsTab] = useState<'table' | 'day' | 'week' | 'month'>('day');
   const [tableDateFilter, setTableDateFilter] = useState<'all' | 'selected'>('all');
   const [recordsMuscleFilter, setRecordsMuscleFilter] = useState<CanonicalMuscleKey | 'all'>('all');
   const [weekSelectedDayISO, setWeekSelectedDayISO] = useState<string | null>(null);
@@ -418,6 +418,8 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
 
   useEffect(() => {
     setInspectedRecordDate(selectedDate);
+    setRecordsTab('day');
+    setRecordsMuscleFilter('all');
     setWeekSelectedDayISO(null);
     setConfirmClearDay(false);
     setInlineDraftId(null);
@@ -1692,6 +1694,20 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                       </td>
                       <td className={`px-2 py-2 whitespace-nowrap text-center ${rowBottomBorder}`}>
                         <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectedRecordDate(row.date);
+                              setRecordsMuscleFilter('all');
+                              setRecordsTab('day');
+                              setExpandedExerciseIds((prev) => ({ ...prev, [row.id]: true }));
+                            }}
+                            aria-label={`Edit ${row.name} on ${row.date}`}
+                            title="Edit workout"
+                            className="p-1 text-zinc-400 hover:text-red-300"
+                          >
+                            <PenLine className="w-3 h-3" />
+                          </button>
                           {opts.allowCopyToDraft && (
                             <button
                               type="button"
@@ -2850,7 +2866,8 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
             )}
 
             {dayChartData.length > 0 && (
-              <div className="h-32 w-full bg-[#18181E] border border-white/[0.06] rounded-xl p-2">
+              <div className="relative h-32 w-full bg-[#18181E] border border-white/[0.06] rounded-xl p-2">
+                <span className="absolute right-2 top-1 z-10 text-[8px] text-zinc-500">Tap a bar to edit</span>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={dayChartData} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#27272A" vertical={false} />
@@ -2865,8 +2882,30 @@ export const WorkoutTrackerView: React.FC<WorkoutTrackerViewProps> = ({
                         fontSize: 10.5,
                       }}
                     />
-                    <Bar dataKey="reps" name="Reps" fill="#E4E4E7" radius={[3, 3, 0, 0]} maxBarSize={16} isAnimationActive={false} />
-                    <Bar dataKey="kcal" name="Burn (kcal)" fill="#EF4444" radius={[3, 3, 0, 0]} maxBarSize={16} isAnimationActive={false} />
+                    <Bar
+                      dataKey="reps"
+                      name="Reps"
+                      fill="#E4E4E7"
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={16}
+                      isAnimationActive={false}
+                      onClick={(_entry, index) => {
+                        const exercise = dayFilteredExercises[index];
+                        if (exercise) setExpandedExerciseIds((prev) => ({ ...prev, [exercise.id]: true }));
+                      }}
+                    />
+                    <Bar
+                      dataKey="kcal"
+                      name="Burn (kcal)"
+                      fill="#EF4444"
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={16}
+                      isAnimationActive={false}
+                      onClick={(_entry, index) => {
+                        const exercise = dayFilteredExercises[index];
+                        if (exercise) setExpandedExerciseIds((prev) => ({ ...prev, [exercise.id]: true }));
+                      }}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

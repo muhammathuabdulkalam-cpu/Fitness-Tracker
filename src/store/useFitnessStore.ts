@@ -5,7 +5,6 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
 import {
   collection,
   deleteDoc,
@@ -27,7 +26,6 @@ import {
   auth,
   db,
   deleteStoredImageIfAny,
-  functions,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -666,12 +664,19 @@ export function useFitnessStore() {
 
   const createStepTrackerPairing = useCallback(async () => {
     if (!user) throw new Error('Sign in before pairing the step tracker app.');
-    const createPairing = httpsCallable<Record<string, never>, { code: string; expiresAtMs: number }>(
-      functions,
-      'createStepTrackerPairing'
-    );
-    const result = await createPairing({});
-    return result.data;
+    const response = await fetch('/api/step-tracker/pairings', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${await user.getIdToken()}`,
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    const result = await response.json().catch(() => ({})) as { code?: string; expiresAtMs?: number; error?: string };
+    if (!response.ok || !result.code || !result.expiresAtMs) {
+      throw new Error(result.error || 'Could not create a phone pairing code. Please try again.');
+    }
+    return { code: result.code, expiresAtMs: result.expiresAtMs };
   }, [user]);
 
   const addFoodLog = useCallback(

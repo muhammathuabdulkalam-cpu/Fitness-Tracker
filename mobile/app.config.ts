@@ -5,6 +5,7 @@ const config: ExpoConfig = {
   name: 'AfzyFit Step Tracker',
   slug: 'afzyfit-step-tracker',
   version: '1.0.0',
+  icon: './assets/afzyfit-icon.png',
   orientation: 'portrait',
   scheme: 'afzyfit-steps',
   ios: {
@@ -27,13 +28,17 @@ const config: ExpoConfig = {
       'android.permission.INTERNET',
     ],
     adaptiveIcon: {
+      foregroundImage: './assets/afzyfit-icon.png',
       backgroundColor: '#121216',
     },
   },
   plugins: ['./plugins/withStepTracker'],
   extra: {
+    eas: {
+      projectId: '58813f64-5fe1-412f-badf-6e9df874c2fa',
+    },
     firebaseConfig,
-    firebaseFunctionsRegion: 'asia-south1',
+    stepTrackerApiUrl: process.env.EXPO_PUBLIC_STEP_TRACKER_API_URL || 'https://strideforge.onrender.com/api/step-tracker',
   },
 };
 

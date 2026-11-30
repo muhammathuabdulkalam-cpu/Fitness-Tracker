@@ -1,9 +1,10 @@
 import { onAuthStateChanged, signInWithCustomToken, type User } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
+import { doc, getDoc } from 'firebase/firestore';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Image,
   PermissionsAndroid,
   Platform,
   Pressable,
@@ -15,13 +16,66 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { auth, appConfig, functions } from './src/firebase';
+import { auth, appConfig, db } from './src/firebase';
 import StepTrackerNative, { type NativeStepStatus } from './src/StepTrackerNative';
 
-const SYNC_URL = `https://asia-south1-${appConfig.projectId}.cloudfunctions.net/syncStepTracker`;
+const API_BASE = (
+  Platform.OS === 'web' && __DEV__
+    ? 'http://localhost:3000/api/step-tracker'
+    : appConfig.stepTrackerApiUrl
+).replace(/\/+$/, '');
+const SYNC_URL = `${API_BASE}/sync`;
+
+async function stepTrackerRequest<T>(path: string, body: unknown, idToken?: string): Promise<T> {
+  const response = await fetch(`${API_BASE}/${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({})) as { error?: string } & T;
+  if (!response.ok) throw new Error(result.error || `Step service request failed (${response.status}).`);
+  return result;
+}
+
 function localDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+type StepTrackerSetup = {
+  dailyStepGoal: number;
+  initialSteps: number;
+  currentWeightKg: number;
+  heightCm: number;
+  gender: 'male' | 'female' | 'other';
+};
+
+function walkingEstimate(steps: number, weightKg: number, heightCm: number, gender: StepTrackerSetup['gender']) {
+  const strideMeters = Math.round(heightCm * (gender === 'female' ? 0.413 : 0.415)) / 100;
+  const distanceKm = Math.round((Math.max(0, steps) * strideMeters / 1000) * 100) / 100;
+  const calories = Math.round(distanceKm * Math.max(30, weightKg) * 0.72);
+  return { strideMeters, distanceKm, calories };
+}
+
+async function loadProfileMetrics(
+  uid: string,
+  setup?: Partial<StepTrackerSetup>
+): Promise<{ weightKg: number; heightCm: number; gender: StepTrackerSetup['gender'] }> {
+  let profile: Record<string, unknown> = {};
+  try {
+    const snapshot = await getDoc(doc(db, 'users', uid));
+    if (snapshot.exists()) profile = snapshot.data();
+  } catch {
+    // Keep using the values supplied by the step service if profile reads are unavailable.
+  }
+  const weightKg = Math.max(30, Number(profile.currentWeightKg ?? setup?.currentWeightKg) || 70);
+  const heightCm = Math.max(80, Number(profile.heightCm ?? setup?.heightCm) || 170);
+  const profileGender = profile.gender ?? setup?.gender;
+  const gender: StepTrackerSetup['gender'] = profileGender === 'female' || profileGender === 'other' ? profileGender : 'male';
+  return { weightKg, heightCm, gender };
 }
 
 async function requestStepPermissions(): Promise<boolean> {
@@ -41,6 +95,9 @@ export default function App() {
   const [pairCode, setPairCode] = useState('');
   const [status, setStatus] = useState<NativeStepStatus | null>(null);
   const [goal, setGoal] = useState(10000);
+  const [weightKg, setWeightKg] = useState(70);
+  const [heightCm, setHeightCm] = useState(170);
+  const [gender, setGender] = useState<StepTrackerSetup['gender']>('male');
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,9 +112,16 @@ export default function App() {
 
   const refreshGoal = useCallback(async () => {
     if (!user) return;
-    const getSetup = httpsCallable<{ date: string }, { dailyStepGoal: number; initialSteps: number }>(functions, 'getStepTrackerSetup');
-    const result = await getSetup({ date: localDate() });
-    setGoal(Math.max(500, Number(result.data.dailyStepGoal) || 10000));
+    const result = await stepTrackerRequest<StepTrackerSetup>(
+      'setup',
+      { date: localDate() },
+      await user.getIdToken()
+    );
+    setGoal(Math.max(500, Number(result.dailyStepGoal) || 10000));
+    const profileMetrics = await loadProfileMetrics(user.uid, result);
+    setWeightKg(profileMetrics.weightKg);
+    setHeightCm(profileMetrics.heightCm);
+    setGender(profileMetrics.gender);
   }, [user]);
 
   const startTracking = useCallback(async (nextUser: User) => {
@@ -68,16 +132,23 @@ export default function App() {
       if (!permissionGranted) throw new Error('Allow physical activity and notifications so the phone can count steps in the background.');
 
       const date = localDate();
-      const getSetup = httpsCallable<{ date: string }, { dailyStepGoal: number; initialSteps: number }>(functions, 'getStepTrackerSetup');
-      const setup = await getSetup({ date });
-      setGoal(Math.max(500, Number(setup.data.dailyStepGoal) || 10000));
+      const setup = await stepTrackerRequest<StepTrackerSetup>(
+        'setup',
+        { date },
+        await nextUser.getIdToken()
+      );
+      setGoal(Math.max(500, Number(setup.dailyStepGoal) || 10000));
+      const profileMetrics = await loadProfileMetrics(nextUser.uid, setup);
+      setWeightKg(profileMetrics.weightKg);
+      setHeightCm(profileMetrics.heightCm);
+      setGender(profileMetrics.gender);
       const nextStatus = await StepTrackerNative.startTracking(
         nextUser.uid,
         nextUser.refreshToken,
         appConfig.apiKey,
         SYNC_URL,
         date,
-        Math.max(0, Number(setup.data.initialSteps) || 0)
+        Math.max(0, Number(setup.initialSteps) || 0)
       );
       setStatus(nextStatus);
       if (!nextStatus.sensorAvailable) throw new Error('This phone does not expose step data to AfzyFit.');
@@ -145,9 +216,8 @@ export default function App() {
     setWorking(true);
     setError(null);
     try {
-      const pairTracker = httpsCallable<{ code: string }, { token: string }>(functions, 'pairStepTracker');
-      const result = await pairTracker({ code: normalized });
-      await signInWithCustomToken(auth, result.data.token);
+      const result = await stepTrackerRequest<{ token: string }>('pair', { code: normalized });
+      await signInWithCustomToken(auth, result.token);
     } catch (pairError) {
       setError(pairError instanceof Error ? pairError.message : 'That code expired. Create a new one on the AfzyFit Steps page.');
     } finally {
@@ -159,8 +229,11 @@ export default function App() {
     if (!user || !status) return;
     setWorking(true);
     try {
-      const sync = httpsCallable(functions, 'syncStepTracker');
-      await sync({ date: status.date, steps: status.steps, trackerActive: false });
+      await stepTrackerRequest('sync', {
+        date: status.date,
+        steps: status.steps,
+        trackerActive: false,
+      }, await user.getIdToken());
       await StepTrackerNative.stopTracking();
       refreshStatus();
     } catch (stopError) {
@@ -180,7 +253,7 @@ export default function App() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Brand />
           <Text style={styles.title}>Connect AfzyFit</Text>
-          <Text style={styles.subtitle}>On the website, open Steps → Pair phone app, then enter the one-time code here.</Text>
+          <Text style={styles.subtitle}>On the website, open Steps → Pair phone app and enter the code once. This phone stays connected for future step syncs.</Text>
           <TextInput
             autoCapitalize="characters"
             autoCorrect={false}
@@ -192,7 +265,7 @@ export default function App() {
             style={styles.codeInput}
           />
           <PrimaryButton disabled={working} onPress={() => void pairPhone()} title={working ? 'Connecting…' : 'Connect phone'} />
-          <Text style={styles.hint}>This code is single-use and expires in five minutes.</Text>
+          <Text style={styles.hint}>The code is only for first-time setup and expires in five minutes. Your step history stays with your AfzyFit account.</Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
         </ScrollView>
       </Screen>
@@ -201,19 +274,27 @@ export default function App() {
 
   const stepCount = status?.steps ?? 0;
   const progress = Math.min(1, stepCount / Math.max(1, goal));
+  const estimate = walkingEstimate(stepCount, weightKg, heightCm, gender);
 
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
         <Brand />
         <Text style={styles.title}>Daily steps</Text>
-        <Text style={styles.subtitle}>Phone sensor tracking syncs your daily count to AfzyFit automatically.</Text>
+        <Text style={styles.subtitle}>Your phone tracks steps in the background and syncs them to AfzyFit.</Text>
         <View style={styles.countCard}>
           <Text style={styles.countLabel}>TODAY</Text>
           <Text style={styles.count}>{stepCount.toLocaleString()}</Text>
           <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
           <Text style={styles.goal}>{stepCount.toLocaleString()} of {goal.toLocaleString()} steps</Text>
         </View>
+        <View style={styles.metricsGrid}>
+          <MetricCard title="Calories burned" value={estimate.calories.toLocaleString()} unit="kcal" detail="Estimated from your weight" accent />
+          <MetricCard title="Distance walked" value={estimate.distanceKm.toFixed(2)} unit="km" detail={`${estimate.strideMeters.toFixed(2)} m stride estimate`} />
+          <MetricCard title="Your weight" value={weightKg.toFixed(1)} unit="kg" detail="Synced from your AfzyFit profile" />
+          <MetricCard title="Daily goal" value={`${Math.round(progress * 100)}%`} detail={`${Math.max(0, goal - stepCount).toLocaleString()} steps to go`} />
+        </View>
+        <Text style={styles.estimateNote}>Calorie burn is an estimate using your profile weight, height and walking distance.</Text>
         <View style={styles.statusCard}>
           <View style={[styles.statusDot, status?.tracking ? styles.dotOn : styles.dotOff]} />
           <View style={styles.statusCopy}>
@@ -239,7 +320,20 @@ function Screen({ children }: React.PropsWithChildren) {
 }
 
 function Brand() {
-  return <View style={styles.brand}><View style={styles.brandMark}><Text style={styles.brandA}>A</Text></View><Text style={styles.brandName}>Afzy<Text style={styles.brandAccent}>Fit</Text></Text></View>;
+  return <View style={styles.brand}><Image source={require('./assets/afzyfit-icon.png')} style={styles.brandMark} /><Text style={styles.brandName}>Afzy<Text style={styles.brandAccent}>Fit</Text></Text></View>;
+}
+
+function MetricCard({ title, value, unit, detail, accent = false }: { title: string; value: string; unit?: string; detail: string; accent?: boolean }) {
+  return (
+    <View style={styles.metricCard}>
+      <Text style={styles.metricTitle}>{title}</Text>
+      <View style={styles.metricValueRow}>
+        <Text style={[styles.metricValue, accent && styles.metricAccent]}>{value}</Text>
+        {unit ? <Text style={styles.metricUnit}>{unit}</Text> : null}
+      </View>
+      <Text style={styles.metricDetail}>{detail}</Text>
+    </View>
+  );
 }
 
 function PrimaryButton({ title, onPress, disabled = false, secondary = false }: { title: string; onPress: () => void; disabled?: boolean; secondary?: boolean }) {
@@ -250,8 +344,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#09090b' },
   content: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 36, gap: 16 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  brandMark: { width: 42, height: 42, borderRadius: 14, borderColor: '#ef4444', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', backgroundColor: '#18181e' },
-  brandA: { color: '#fff', fontSize: 22, fontWeight: '900' },
+  brandMark: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#121216' },
   brandName: { color: '#fff', fontSize: 22, fontWeight: '800' },
   brandAccent: { color: '#ef4444' },
   title: { color: '#fff', fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
@@ -270,6 +363,15 @@ const styles = StyleSheet.create({
   progressTrack: { width: '100%', height: 9, borderRadius: 8, backgroundColor: '#27272a', overflow: 'hidden', marginTop: 8 },
   progressFill: { height: '100%', backgroundColor: '#ef4444', borderRadius: 8 },
   goal: { color: '#a1a1aa', fontSize: 13, fontVariant: ['tabular-nums'] },
+  metricsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  metricCard: { width: '48%', flexGrow: 1, minHeight: 108, justifyContent: 'center', borderRadius: 18, borderWidth: 1, borderColor: '#27272a', backgroundColor: '#18181e', padding: 14, gap: 5 },
+  metricTitle: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
+  metricValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
+  metricValue: { color: '#fff', fontSize: 23, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  metricAccent: { color: '#ff5b63' },
+  metricUnit: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
+  metricDetail: { color: '#71717a', fontSize: 10, lineHeight: 14 },
+  estimateNote: { color: '#71717a', fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: -6 },
   statusCard: { flexDirection: 'row', gap: 12, alignItems: 'center', borderRadius: 18, borderWidth: 1, borderColor: '#27272a', backgroundColor: '#121216', padding: 16 },
   statusDot: { width: 10, height: 10, borderRadius: 5 },
   dotOn: { backgroundColor: '#10b981' },

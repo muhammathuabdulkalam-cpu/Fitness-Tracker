@@ -30,7 +30,7 @@ function hashPairCode(code: string): string {
   return createHash('sha256').update(code).digest('hex');
 }
 
-export const createStepTrackerPairing = onCall({ region: STEP_TRACKER_REGION }, async (request) => {
+export const createStepTrackerPairing = onCall({ region: STEP_TRACKER_REGION, cors: true }, async (request) => {
   if (!request.auth || request.auth.token.email_verified !== true) {
     throw new HttpsError('unauthenticated', 'Sign in to AfzyFit before pairing your phone.');
   }
@@ -47,7 +47,7 @@ export const createStepTrackerPairing = onCall({ region: STEP_TRACKER_REGION }, 
   return { code, expiresAtMs: expiresAt.toMillis() };
 });
 
-export const pairStepTracker = onCall({ region: STEP_TRACKER_REGION }, async (request) => {
+export const pairStepTracker = onCall({ region: STEP_TRACKER_REGION, cors: true }, async (request) => {
   const rawCode = typeof request.data?.code === 'string' ? request.data.code : '';
   const code = rawCode.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
   if (!/^[A-F0-9]{16}$/.test(code)) {
@@ -69,7 +69,7 @@ export const pairStepTracker = onCall({ region: STEP_TRACKER_REGION }, async (re
   return { token };
 });
 
-export const getStepTrackerSetup = onCall({ region: STEP_TRACKER_REGION }, async (request) => {
+export const getStepTrackerSetup = onCall({ region: STEP_TRACKER_REGION, cors: true }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Pair the AfzyFit Step Tracker app first.');
 
@@ -92,7 +92,7 @@ export const getStepTrackerSetup = onCall({ region: STEP_TRACKER_REGION }, async
   };
 });
 
-export const syncStepTracker = onCall({ region: STEP_TRACKER_REGION }, async (request) => {
+export const syncStepTracker = onCall({ region: STEP_TRACKER_REGION, cors: true }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError('unauthenticated', 'Pair the AfzyFit Step Tracker app first.');

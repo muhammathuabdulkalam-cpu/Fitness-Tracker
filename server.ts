@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createApiApp } from './functions/api.ts';
+import { createStepTrackerApiRouter } from './src/server/stepTrackerApi.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config({ path: '.env' });
@@ -12,7 +13,11 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
-  const app = createApiApp();
+  const app = createApiApp({ includeApiFallback: false });
+  app.use('/api/step-tracker', createStepTrackerApiRouter());
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'AfzyFit API route not found. Check the backend deployment.' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

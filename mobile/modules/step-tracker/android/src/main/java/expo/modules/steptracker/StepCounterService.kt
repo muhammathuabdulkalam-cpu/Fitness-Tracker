@@ -207,10 +207,10 @@ class StepCounterService : Service(), SensorEventListener {
         val date = LocalDate.now().toString()
         val steps = StepTrackerPrefs.state(this).getInt("steps_$date", 0)
         val idToken = refreshIdToken(apiKey, refreshToken)
-        val payload = JSONObject().put("data", JSONObject()
+        val payload = JSONObject()
           .put("date", date)
           .put("steps", steps)
-          .put("trackerActive", trackerActive))
+          .put("trackerActive", trackerActive)
         postJson(syncUrl, payload.toString(), idToken)
       } catch (_: Exception) {
         // Keep counting offline. The next periodic attempt sends the latest total.

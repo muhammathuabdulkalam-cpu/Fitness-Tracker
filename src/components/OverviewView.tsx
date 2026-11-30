@@ -432,13 +432,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <p className="font-mono font-bold text-white mt-0.5">{targets.bmr.toLocaleString()} kcal</p>
           </div>
           <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">
-            <p className="text-[10px] text-zinc-400">Daily Target Delta</p>
-            <p className="font-mono font-bold text-emerald-400 mt-0.5">
+            <p className="text-[10px] text-zinc-400">Daily Calorie Target</p>
+            <p className="font-mono font-bold text-white mt-0.5 whitespace-nowrap">
+              {targets.targetCalories.toLocaleString()} <span className="text-[10px] font-normal text-zinc-400">kcal</span>
+            </p>
+            <p className={`text-[9px] font-mono mt-0.5 whitespace-nowrap ${targets.dailyDeltaKcal > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>
               {targets.dailyDeltaKcal < 0
-                ? `-${Math.abs(targets.dailyDeltaKcal)} kcal deficit`
+                ? `${Math.abs(targets.dailyDeltaKcal)} kcal deficit`
                 : targets.dailyDeltaKcal > 0
                 ? `+${targets.dailyDeltaKcal} kcal surplus`
-                : 'Maintenance'}
+                : 'Maintenance target'}
             </p>
           </div>
           <div className="bg-[#18181E]/70 rounded-xl px-3 py-2">

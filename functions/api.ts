@@ -500,7 +500,7 @@ function formatAIError(err: unknown): { status: number; message: string } {
   return { status: 500, message: `AI analysis failed: ${msg}` };
 }
 
-export function createApiApp() {
+export function createApiApp(options: { includeApiFallback?: boolean } = {}) {
   const app = express();
   app.use(express.json({ limit: '20mb' }));
 
@@ -990,9 +990,11 @@ CRITICAL: Return ONLY valid raw JSON (no markdown fences):
     }
   });
 
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'AfzyFit API route not found. Check the backend deployment.' });
-  });
+  if (options.includeApiFallback !== false) {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'AfzyFit API route not found. Check the backend deployment.' });
+    });
+  }
 
   return app;
 }

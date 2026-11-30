@@ -95,7 +95,7 @@ const MEALS: Array<{
   {
     id: 'evening_snack',
     label: 'Evening Snacks',
-    shortLabel: 'Evening Snacks',
+    shortLabel: 'Snacks',
     accentBorder: 'border-l-violet-400',
     dotColor: 'bg-violet-400',
     badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
@@ -209,7 +209,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   onAddCustomFood,
 }) => {
   const [selectedMeal, setSelectedMeal] = useState<MealType>('breakfast');
-  const [inputMode, setInputMode] = useState<'photo' | 'search' | 'manual'>('manual');
+  const [inputMode, setInputMode] = useState<'photo' | 'search' | 'manual'>('photo');
   const [expandedMeals, setExpandedMeals] = useState<Record<MealType, boolean>>({
     breakfast: false,
     lunch: false,
@@ -1009,7 +1009,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
         {/* Meal Slot Tabs: Strictly 4 Meal Categories */}
         <div
-          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
+          className="grid grid-cols-4 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
           aria-label="Select meal slot"
         >
@@ -1020,13 +1020,14 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
               role="tab"
               aria-selected={selectedMeal === m.id}
               onClick={() => setSelectedMeal(m.id)}
-              className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap truncate border-b-2 ${
+              className={`min-h-[40px] min-w-0 px-0.5 sm:px-2 py-1.5 text-[10px] sm:text-xs font-semibold rounded-xl transition-colors whitespace-nowrap truncate border-b-2 ${
                 selectedMeal === m.id
                   ? 'bg-red-600/20 text-white border-red-500'
                   : 'text-zinc-400 hover:text-white border-transparent'
               }`}
             >
-              {m.label}
+              <span className="sm:hidden">{m.shortLabel}</span>
+              <span className="hidden sm:inline">{m.label}</span>
             </button>
           ))}
         </div>
@@ -1958,11 +1959,6 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                       <span className="hidden md:inline text-[11px] font-mono tabular-nums text-zinc-500">
                         · C {mealCarbs}g · F {mealFat}g
                       </span>
-                      {isExpanded ? (
-                        <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
-                      )}
                     </div>
                   </button>
 
@@ -1978,6 +1974,23 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
                     className="min-h-[34px] px-3 py-1 rounded-xl bg-[#18181E] border border-white/10 hover:border-red-500/50 text-xs font-semibold text-zinc-200 hover:text-white shrink-0"
                   >
                     + Add
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={`meal-panel-${meal.id}`}
+                    aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${meal.label}`}
+                    title={`${isExpanded ? 'Collapse' : 'Expand'} ${meal.label}`}
+                    onClick={() =>
+                      setExpandedMeals((prev) => ({
+                        ...prev,
+                        [meal.id]: !prev[meal.id],
+                      }))
+                    }
+                    className="h-[34px] w-[34px] flex items-center justify-center rounded-xl bg-[#18181E] border border-white/10 text-zinc-400 hover:text-white hover:border-red-500/40 shrink-0"
+                  >
+                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                 </div>
 
