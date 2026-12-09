@@ -28,10 +28,10 @@ jobs:
         run: npx expo prebuild --platform android --clean
         working-directory: mobile
       - name: Build installable APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleRelease
         working-directory: mobile/android
       - name: Prepare release file
-        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk afzyfit-step-tracker.apk
+        run: cp mobile/android/app/build/outputs/apk/release/app-release.apk afzyfit-step-tracker.apk
       - name: Publish APK
         uses: softprops/action-gh-release@v2
         with:
