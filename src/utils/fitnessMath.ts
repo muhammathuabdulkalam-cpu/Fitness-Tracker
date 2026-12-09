@@ -6,6 +6,7 @@ import type {
   FoodUnit,
   Gender,
   NutritionPer100g,
+  StepPace,
   UserProfile,
   WeightEntry,
   WorkoutExerciseLog,
@@ -430,26 +431,41 @@ export function calculateStrideLengthMeters(heightCm: number, gender: Gender): n
   return round2((heightCm * factor) / 100);
 }
 
+const STEP_PACE_CONFIG: Record<
+  StepPace,
+  { strideFactor: number; kcalPerKgKm: number; stepsPerMin: number }
+> = {
+  slow: { strideFactor: 0.94, kcalPerKgKm: 0.58, stepsPerMin: 80 },
+  normal: { strideFactor: 1.0, kcalPerKgKm: 0.72, stepsPerMin: 105 },
+  fast: { strideFactor: 1.12, kcalPerKgKm: 0.88, stepsPerMin: 130 },
+};
+
 /**
- * Exact step distance (km) and calories burned from steps
- * Walking energy cost ≈ 0.72 kcal / kg / km (net walking expenditure)
+ * Exact step distance (km), calories burned, and estimated active duration from steps + pace + body metrics.
+ * Walking energy cost scales with body weight, stride (height + gender), and pace.
  */
 export function calculateStepMetrics(
   steps: number,
   weightKg: number,
   heightCm: number,
-  gender: Gender
+  gender: Gender,
+  pace: StepPace = 'normal'
 ): {
   strideMeters: number;
   distanceKm: number;
   caloriesBurned: number;
+  estimatedMinutes: number;
+  durationSeconds: number;
 } {
   const safeSteps = Math.max(0, Math.floor(steps));
   const safeWeight = Math.max(30, weightKg);
-  const strideMeters = calculateStrideLengthMeters(heightCm, gender);
+  const cfg = STEP_PACE_CONFIG[pace] ?? STEP_PACE_CONFIG.normal;
+  const strideMeters = round2(calculateStrideLengthMeters(heightCm, gender) * cfg.strideFactor);
   const distanceKm = round2((safeSteps * strideMeters) / 1000);
-  const caloriesBurned = Math.round(distanceKm * safeWeight * 0.72);
-  return { strideMeters, distanceKm, caloriesBurned };
+  const caloriesBurned = Math.round(distanceKm * safeWeight * cfg.kcalPerKgKm);
+  const estimatedMinutes = safeSteps > 0 ? Math.max(1, Math.round(safeSteps / cfg.stepsPerMin)) : 0;
+  const durationSeconds = estimatedMinutes * 60;
+  return { strideMeters, distanceKm, caloriesBurned, estimatedMinutes, durationSeconds };
 }
 
 /**

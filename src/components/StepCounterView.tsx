@@ -11,8 +11,14 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, Check, Copy, Download, Link2, Plus, Smartphone, Trash2 } from 'lucide-react';
-import type { DailyStepsRecord, StepSession, UserProfile } from '../types/fitness';
+import type { DailyStepsRecord, StepPace, StepSession, UserProfile } from '../types/fitness';
 import { calculateStepMetrics, getRecentDates } from '../utils/fitnessMath';
+
+const PACE_OPTIONS: Array<{ id: StepPace; label: string; sub: string }> = [
+  { id: 'slow', label: 'Slow', sub: '~80 spm' },
+  { id: 'normal', label: 'Normal', sub: '~105 spm' },
+  { id: 'fast', label: 'Fast', sub: '~130 spm' },
+];
 
 interface StepCounterViewProps {
   selectedDate: string;
@@ -45,7 +51,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
   onCreatePairCode,
 }) => {
   const [manualStepsInput, setManualStepsInput] = useState('');
-  const [manualMinutesInput, setManualMinutesInput] = useState('20');
+  const [manualPace, setManualPace] = useState<StepPace>('normal');
   const [pairCode, setPairCode] = useState<{ code: string; expiresAtMs: number } | null>(null);
   const [pairCodeCopied, setPairCodeCopied] = useState(false);
   const [pairing, setPairing] = useState(false);
@@ -60,7 +66,23 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
   const canAddManually = selectedDate !== today || !trackerIsFresh;
   const totalSteps = Math.max(0, dayRecord.totalSteps);
   const goalPercent = Math.min(100, Math.round((totalSteps / Math.max(1, profile.dailyStepGoal)) * 100));
-  const metrics = calculateStepMetrics(totalSteps, profile.currentWeightKg, profile.heightCm, profile.gender);
+  const sessionStepsSum = dayRecord.sessions.reduce((sum, s) => sum + s.steps, 0);
+  const nonSessionSteps = Math.max(0, totalSteps - sessionStepsSum);
+  const baseMetrics = calculateStepMetrics(nonSessionSteps, profile.currentWeightKg, profile.heightCm, profile.gender, 'normal');
+  const sessionMetricsTotals = dayRecord.sessions.reduce(
+    (acc, s) => {
+      const m = calculateStepMetrics(s.steps, profile.currentWeightKg, profile.heightCm, profile.gender, s.pace ?? 'normal');
+      return {
+        distanceKm: Number((acc.distanceKm + m.distanceKm).toFixed(2)),
+        caloriesBurned: acc.caloriesBurned + m.caloriesBurned,
+      };
+    },
+    { distanceKm: 0, caloriesBurned: 0 }
+  );
+  const metrics = {
+    distanceKm: Number((baseMetrics.distanceKm + sessionMetricsTotals.distanceKm).toFixed(2)),
+    caloriesBurned: baseMetrics.caloriesBurned + sessionMetricsTotals.caloriesBurned,
+  };
   const radius = 78;
   const circumference = 2 * Math.PI * radius;
   const ringOffset = circumference * (1 - goalPercent / 100);
@@ -98,30 +120,36 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
     }
   };
 
+  const parsedManualSteps = Math.round(Number(manualStepsInput));
+  const manualPreviewMetrics =
+    Number.isFinite(parsedManualSteps) && parsedManualSteps >= 1 && parsedManualSteps <= 100000
+      ? calculateStepMetrics(parsedManualSteps, profile.currentWeightKg, profile.heightCm, profile.gender, manualPace)
+      : null;
+
   const handleManualAdd = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const steps = Math.round(Number(manualStepsInput));
-    const minutes = Math.round(Number(manualMinutesInput));
     if (!Number.isFinite(steps) || steps < 1 || steps > 100000) {
       setMessage('Enter a step count between 1 and 100,000.');
       return;
     }
     setSavingManual(true);
     setMessage(null);
-    const stepMetrics = calculateStepMetrics(steps, profile.currentWeightKg, profile.heightCm, profile.gender);
+    const stepMetrics = calculateStepMetrics(steps, profile.currentWeightKg, profile.heightCm, profile.gender, manualPace);
     try {
       await onAddSession(selectedDate, {
         id: `manual-${Date.now()}`,
         date: selectedDate,
         startedAt: new Date().toISOString(),
-        durationSeconds: Math.max(1, Number.isFinite(minutes) ? minutes : 20) * 60,
+        durationSeconds: stepMetrics.durationSeconds,
         steps,
         distanceKm: stepMetrics.distanceKm,
         caloriesBurned: stepMetrics.caloriesBurned,
+        pace: manualPace,
         source: 'manual',
       });
       setManualStepsInput('');
-      setMessage('Manual step count saved.');
+      setMessage(`Saved ${steps.toLocaleString()} ${manualPace}-pace steps (${stepMetrics.caloriesBurned} kcal).`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not save the step count.');
     } finally {
@@ -229,23 +257,54 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
         {canAddManually && (
           <div className="mt-5 rounded-2xl border border-white/[0.07] bg-[#18181E] p-4 sm:p-5">
             <h3 className="font-semibold text-white">Manual step entry</h3>
-            <p className="mt-1 text-xs text-zinc-400">Available while phone tracking is off or for a past date.</p>
-            <form onSubmit={(event) => void handleManualAdd(event)} className="mt-3 grid grid-cols-1 sm:grid-cols-[1fr_140px_auto] gap-2.5">
-              <label className="sr-only" htmlFor="manual-steps-input">Steps</label>
-              <input
-                id="manual-steps-input" type="number" min="1" max="100000" inputMode="numeric"
-                placeholder="Enter steps" value={manualStepsInput} onChange={(event) => setManualStepsInput(event.target.value)}
-                className="min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-[#0A0A0B] text-white border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
-              />
-              <label className="sr-only" htmlFor="manual-minutes-input">Walking minutes</label>
-              <input
-                id="manual-minutes-input" type="number" min="1" max="600" inputMode="numeric"
-                aria-label="Walking minutes" value={manualMinutesInput} onChange={(event) => setManualMinutesInput(event.target.value)}
-                className="min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-[#0A0A0B] text-white border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
-              />
-              <button type="submit" disabled={savingManual} className="min-h-[44px] px-4 py-2 text-sm font-semibold bg-red-600 text-white rounded-xl hover:bg-red-500 disabled:opacity-50 flex items-center justify-center gap-2">
-                <Plus className="w-4 h-4" /> {savingManual ? 'Saving…' : 'Add steps'}
-              </button>
+            <p className="mt-1 text-xs text-zinc-400">
+              Enter your step count and pace — distance, calories, and duration are calculated automatically from your {profile.currentWeightKg} kg / {profile.heightCm} cm profile.
+            </p>
+            <form onSubmit={(event) => void handleManualAdd(event)} className="mt-3 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5">
+                <div>
+                  <label className="sr-only" htmlFor="manual-steps-input">Steps</label>
+                  <input
+                    id="manual-steps-input" type="number" min="1" max="100000" inputMode="numeric"
+                    placeholder="Enter steps (e.g. 5000)" value={manualStepsInput} onChange={(event) => setManualStepsInput(event.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-[#0A0A0B] text-white border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <button type="submit" disabled={savingManual} className="min-h-[44px] px-5 py-2 text-sm font-semibold bg-red-600 text-white rounded-xl hover:bg-red-500 disabled:opacity-50 flex items-center justify-center gap-2 whitespace-nowrap">
+                  <Plus className="w-4 h-4" /> {savingManual ? 'Saving…' : 'Add steps'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="Walking pace">
+                {PACE_OPTIONS.map((opt) => {
+                  const active = manualPace === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setManualPace(opt.id)}
+                      aria-pressed={active}
+                      className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-center transition-colors ${
+                        active
+                          ? 'bg-red-600/20 border-red-500/60 text-white'
+                          : 'bg-[#0A0A0B] border-white/10 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold">{opt.label} Pace</span>
+                      <span className="block text-[10px] font-mono text-zinc-400">{opt.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {manualPreviewMetrics && (
+                <p className="text-xs font-mono text-emerald-300 bg-[#0A0A0B] border border-emerald-500/25 rounded-xl px-3 py-2">
+                  {manualPace.charAt(0).toUpperCase() + manualPace.slice(1)} pace ({profile.currentWeightKg} kg · {profile.heightCm} cm):{' '}
+                  <strong className="text-white">{manualPreviewMetrics.distanceKm} km</strong> ·{' '}
+                  <strong className="text-white">{manualPreviewMetrics.caloriesBurned} kcal</strong> ·{' '}
+                  ~{manualPreviewMetrics.estimatedMinutes} min
+                </p>
+              )}
             </form>
           </div>
         )}
@@ -280,7 +339,10 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
                 <div key={session.id} className="py-3 flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-semibold font-mono tabular-nums text-white">{session.steps.toLocaleString()} steps</p>
-                    <p className="text-xs text-zinc-400 font-mono tabular-nums mt-0.5">{session.distanceKm} km · {session.caloriesBurned} kcal · {Math.max(1, Math.round(session.durationSeconds / 60))} min</p>
+                    <p className="text-xs text-zinc-400 font-mono tabular-nums mt-0.5">
+                      {session.pace ? `${session.pace.charAt(0).toUpperCase() + session.pace.slice(1)} · ` : ''}
+                      {session.distanceKm} km · {session.caloriesBurned} kcal · ~{Math.max(1, Math.round(session.durationSeconds / 60))} min
+                    </p>
                   </div>
                   <button type="button" onClick={() => void onDeleteSession(selectedDate, session.id)} aria-label={`Delete ${session.steps} steps entry`} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-red-400 rounded-xl transition-colors">
                     <Trash2 className="w-4 h-4" />

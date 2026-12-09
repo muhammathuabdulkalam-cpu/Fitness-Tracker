@@ -164,6 +164,8 @@ export interface DailyWorkoutLog {
   notes: string;
 }
 
+export type StepPace = 'slow' | 'normal' | 'fast';
+
 export interface StepSession {
   id: string;
   date: string;
@@ -172,6 +174,7 @@ export interface StepSession {
   steps: number;
   distanceKm: number;
   caloriesBurned: number;
+  pace?: StepPace;
   source: 'sensor' | 'manual' | 'simulation';
 }
 

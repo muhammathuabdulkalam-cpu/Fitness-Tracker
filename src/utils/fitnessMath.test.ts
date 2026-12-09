@@ -61,6 +61,18 @@ test('calculateStepMetrics scales accurately with height and weight', () => {
   assert.equal(metrics.distanceKm, 7.3);
   // 7.3 km * 80 kg * 0.72 = 420.48 -> 420 kcal
   assert.equal(metrics.caloriesBurned, 420);
+
+  // Slow vs Normal vs Fast pace scaling with body weight & auto-derived duration
+  const slow = calculateStepMetrics(5000, 90, 178, 'male', 'slow');
+  const normal = calculateStepMetrics(5000, 90, 178, 'male', 'normal');
+  const fast = calculateStepMetrics(5000, 90, 178, 'male', 'fast');
+  assert.ok(slow.distanceKm < normal.distanceKm && normal.distanceKm < fast.distanceKm);
+  assert.ok(slow.caloriesBurned < normal.caloriesBurned && normal.caloriesBurned < fast.caloriesBurned);
+  assert.ok(slow.estimatedMinutes > normal.estimatedMinutes && normal.estimatedMinutes > fast.estimatedMinutes);
+
+  // Higher body weight burns proportionally more calories for the same steps & pace
+  const lighter = calculateStepMetrics(5000, 65, 178, 'male', 'fast');
+  assert.ok(fast.caloriesBurned > lighter.caloriesBurned);
 });
 
 test('calculateFoodNutrition scales linearly across g, kg, bowl, piece, oz, lb', () => {
