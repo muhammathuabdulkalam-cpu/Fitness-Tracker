@@ -31,7 +31,7 @@ module.exports = {
       backgroundColor: '#121216',
     },
   },
-  plugins: [],
+  plugins: ['./plugins/withStepTracker'],
   extra: {
     eas: {
       projectId: '58813f64-5fe1-412f-badf-6e9df874c2fa',
