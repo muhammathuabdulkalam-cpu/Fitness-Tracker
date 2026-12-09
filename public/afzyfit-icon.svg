@@ -1,12 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="afzy-g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FF4B4B"/>
-      <stop offset="55%" stop-color="#DC2626"/>
+    <linearGradient id="af-rim" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6B6B"/>
+      <stop offset="48%" stop-color="#EF4444"/>
       <stop offset="100%" stop-color="#7F1D1D"/>
+    </linearGradient>
+    <linearGradient id="af-face" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22222A"/>
+      <stop offset="55%" stop-color="#121217"/>
+      <stop offset="100%" stop-color="#09090B"/>
+    </linearGradient>
+    <linearGradient id="af-bolt" x1="18" y1="12" x2="46" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="32%" stop-color="#FCA5A5"/>
+      <stop offset="68%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#991B1B"/>
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="16" fill="#09090B"/>
-  <polygon points="32,5 55,18 55,46 32,59 9,46 9,18" fill="#121216" stroke="url(#afzy-g)" stroke-width="3.5" stroke-linejoin="round"/>
-  <path d="M34 15L19 36h11l-3 13 18-23H34V15z" fill="url(#afzy-g)"/>
+  <polygon points="32,6 56,19.5 56,47.5 32,61 8,47.5 8,19.5" fill="#450A0A" opacity="0.7"/>
+  <polygon points="32,3.5 55.5,17 55.5,44.5 32,58 8.5,44.5 8.5,17" fill="url(#af-face)" stroke="url(#af-rim)" stroke-width="2.4"/>
+  <polygon points="32,6.5 52,18 32,27 12,18" fill="#FFFFFF" opacity="0.07"/>
+  <path d="M21 44L30.5 16H36L43.5 31.5H36.8L33 23.2L29.6 32.8H40.5L38.2 38.2H27.7L25.6 44H21Z" fill="url(#af-bolt)"/>
+  <path d="M36.5 39.5L45 35.5L40.5 46.5L34.5 46.5L36.5 39.5Z" fill="#EF4444"/>
 </svg>

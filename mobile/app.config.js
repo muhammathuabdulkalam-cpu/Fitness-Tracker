@@ -32,6 +32,9 @@ module.exports = {
     },
   },
   plugins: ['./plugins/withStepTracker'],
+  web: {
+    favicon: './assets/afzyfit-icon.png',
+  },
   extra: {
     eas: {
       projectId: '58813f64-5fe1-412f-badf-6e9df874c2fa',
