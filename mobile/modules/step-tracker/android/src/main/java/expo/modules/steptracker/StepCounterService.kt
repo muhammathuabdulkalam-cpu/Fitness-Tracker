@@ -33,7 +33,7 @@ class StepCounterService : Service(), SensorEventListener {
     const val ACTION_STOP = "expo.modules.steptracker.STOP"
     private const val CHANNEL_ID = "afzyfit_step_tracking"
     private const val NOTIFICATION_ID = 7612
-    private const val SYNC_INTERVAL_MS = 15 * 60 * 1000L
+    private const val SYNC_INTERVAL_MS = 30 * 1000L
   }
 
   private val mainHandler = Handler(Looper.getMainLooper())

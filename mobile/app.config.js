@@ -1,3 +1,5 @@
+const firebaseAppConfig = require('../firebase-applet-config.json');
+
 module.exports = {
   name: 'AfzyFit Step Tracker',
   slug: 'afzyfit-step-tracker',
@@ -33,6 +35,12 @@ module.exports = {
   extra: {
     eas: {
       projectId: '58813f64-5fe1-412f-badf-6e9df874c2fa',
+    },
+    firebaseConfig: {
+      apiKey: firebaseAppConfig.apiKey,
+      authDomain: firebaseAppConfig.authDomain,
+      projectId: firebaseAppConfig.projectId,
+      firestoreDatabaseId: firebaseAppConfig.firestoreDatabaseId,
     },
     stepTrackerApiUrl: process.env.EXPO_PUBLIC_STEP_TRACKER_API_URL || 'https://strideforge.onrender.com/api/step-tracker',
   },

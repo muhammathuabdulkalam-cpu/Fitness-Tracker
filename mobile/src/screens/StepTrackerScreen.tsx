@@ -17,7 +17,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Rect, Line, Text as SvgText } from 'react-native-svg';
 import { onAuthStateChanged, signInWithCustomToken, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 
 import { auth, appConfig, db } from '../firebase';
 import StepTrackerNative, { type NativeStepStatus } from '../StepTrackerNative';
@@ -97,8 +97,8 @@ function formatLocalDateISO(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function getRecentDatesISO(days: number): string[] {
-  const anchor = new Date();
+function getRecentDatesISO(days: number, anchorISO?: string): string[] {
+  const anchor = anchorISO ? new Date(`${anchorISO}T12:00:00`) : new Date();
   const list: string[] = [];
   for (let i = days - 1; i >= 0; i--) {
     const dt = new Date(anchor);
@@ -106,6 +106,12 @@ function getRecentDatesISO(days: number): string[] {
     list.push(formatLocalDateISO(dt));
   }
   return list;
+}
+
+function shiftDateISO(iso: string, deltaDays: number): string {
+  const dt = new Date(`${iso}T12:00:00`);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalDateISO(dt);
 }
 
 async function stepTrackerRequest<T>(path: string, body: unknown, idToken?: string): Promise<T> {
@@ -157,8 +163,12 @@ export function StepTrackerScreen() {
   const [draftGoal, setDraftGoal] = useState(String(DEFAULT_PROFILE.dailyStepGoal));
   const [draftGender, setDraftGender] = useState<'male' | 'female'>(DEFAULT_PROFILE.gender);
 
-  const recentDates = useMemo(() => getRecentDatesISO(7), []);
   const todayISO = formatLocalDateISO();
+  const recentDates = useMemo(() => {
+    const defaultWeek = getRecentDatesISO(7);
+    if (defaultWeek.includes(selectedDate)) return defaultWeek;
+    return getRecentDatesISO(7, selectedDate);
+  }, [selectedDate]);
 
   const saveStepsLocal = useCallback(async (data: Record<string, DailyStepsRecord>) => {
     try {
@@ -233,32 +243,8 @@ export function StepTrackerScreen() {
         };
         await saveProfileLocal(nextProfile);
 
-        // Fetch last 7 days from Firestore so web manual + mobile steps match everywhere
-        const entries = await Promise.all(
-          recentDates.map(async (d) => {
-            try {
-              const snap = await getDoc(doc(db, 'users', activeUser.uid, 'steps', d));
-              if (!snap.exists()) return null;
-              const data = snap.data() as Partial<DailyStepsRecord>;
-              return {
-                date: d,
-                totalSteps: Math.max(0, Number(data.totalSteps) || 0),
-                mobileSteps: Math.max(0, Number(data.mobileSteps) || 0),
-                sessions: Array.isArray(data.sessions) ? (data.sessions as StepSession[]) : [],
-                trackerActive: Boolean(data.trackerActive),
-              } satisfies DailyStepsRecord;
-            } catch {
-              return null;
-            }
-          })
-        );
-
         setStepsByDate((prev) => {
           const merged = { ...prev };
-          for (const rec of entries) {
-            if (rec) merged[rec.date] = rec;
-          }
-          // Ensure today reflects setup's authoritative mobile/total steps
           const curToday = merged[todayISO] || {
             date: todayISO,
             totalSteps: 0,
@@ -278,8 +264,38 @@ export function StepTrackerScreen() {
         return null;
       }
     },
-    [profile, recentDates, saveProfileLocal, saveStepsLocal, todayISO]
+    [profile, saveProfileLocal, saveStepsLocal, todayISO]
   );
+
+  // Real-time Firestore listener for ALL day-wise step records (Web <-> Mobile live sync)
+  useEffect(() => {
+    if (!user) return;
+    const unsub = onSnapshot(
+      collection(db, 'users', user.uid, 'steps'),
+      (snap) => {
+        setStepsByDate((prev) => {
+          const next = { ...prev };
+          snap.forEach((docSnap) => {
+            const d = docSnap.id;
+            const data = docSnap.data() as Partial<DailyStepsRecord>;
+            next[d] = {
+              date: d,
+              totalSteps: Math.max(0, Number(data.totalSteps) || 0),
+              mobileSteps: Math.max(0, Number(data.mobileSteps) || 0),
+              sessions: Array.isArray(data.sessions) ? (data.sessions as StepSession[]) : [],
+              trackerActive: Boolean(data.trackerActive),
+            };
+          });
+          void saveStepsLocal(next);
+          return next;
+        });
+      },
+      () => {
+        // Ignore transient offline listener errors; /setup fallback still works
+      }
+    );
+    return () => unsub();
+  }, [user, saveStepsLocal]);
 
   // Start persistent background step tracking (Android foreground notification bar)
   const startBackgroundTracking = useCallback(
@@ -654,25 +670,55 @@ export function StepTrackerScreen() {
           </View>
         )}
 
-        {/* 7-Day Date Strip */}
-        <View style={styles.dateStrip}>
-          {weeklyStats.bars.map((item) => {
-            const active = item.date === selectedDate;
-            const hitGoal = item.steps >= profile.dailyStepGoal;
-            return (
-              <TouchableOpacity
-                key={item.date}
-                style={[styles.dateChip, active && styles.dateChipActive]}
-                onPress={() => setSelectedDate(item.date)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.dateWeekday, active && styles.dateTextActive]}>{item.shortLabel}</Text>
-                <Text style={[styles.dateDayNum, active && styles.dateTextActive]}>{item.dayNum}</Text>
-                <View style={[styles.dateDot, hitGoal ? styles.dotGoal : item.steps > 0 ? styles.dotHasData : styles.dotEmpty]} />
-              </TouchableOpacity>
-            );
-          })}
+        {/* 7-Day Date Strip with Week Navigation (browse any day-wise record) */}
+        <View style={styles.dateNavRow}>
+          <TouchableOpacity
+            style={styles.weekNavBtn}
+            onPress={() => setSelectedDate((prev) => shiftDateISO(prev, -7))}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.weekNavText}>‹</Text>
+          </TouchableOpacity>
+
+          <View style={[styles.dateStrip, { flex: 1 }]}>
+            {weeklyStats.bars.map((item) => {
+              const active = item.date === selectedDate;
+              const hitGoal = item.steps >= profile.dailyStepGoal;
+              return (
+                <TouchableOpacity
+                  key={item.date}
+                  style={[styles.dateChip, active && styles.dateChipActive]}
+                  onPress={() => setSelectedDate(item.date)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.dateWeekday, active && styles.dateTextActive]}>{item.shortLabel}</Text>
+                  <Text style={[styles.dateDayNum, active && styles.dateTextActive]}>{item.dayNum}</Text>
+                  <View style={[styles.dateDot, hitGoal ? styles.dotGoal : item.steps > 0 ? styles.dotHasData : styles.dotEmpty]} />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <TouchableOpacity
+            style={styles.weekNavBtn}
+            onPress={() => setSelectedDate((prev) => {
+              const next = shiftDateISO(prev, 7);
+              return next > todayISO ? todayISO : next;
+            })}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.weekNavText}>›</Text>
+          </TouchableOpacity>
         </View>
+        {selectedDate !== todayISO && (
+          <TouchableOpacity
+            style={styles.jumpTodayBtn}
+            onPress={() => setSelectedDate(todayISO)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.jumpTodayText}>Jump to Today ({todayISO})</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Google Fit Dual-Ring Hero Card */}
         <View style={styles.heroCard}>
@@ -1013,7 +1059,29 @@ const styles = StyleSheet.create({
   syncRefreshBtn: { backgroundColor: '#166534', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
   syncRefreshText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
 
-  dateStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  dateNavRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  weekNavBtn: {
+    width: 28,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekNavText: { color: '#E4E4E7', fontSize: 18, fontWeight: '700' },
+  jumpTodayBtn: {
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#450A0A',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  jumpTodayText: { color: '#FCA5A5', fontSize: 11, fontWeight: '700' },
+  dateStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
   dateChip: {
     flex: 1,
     alignItems: 'center',

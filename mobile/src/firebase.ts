@@ -17,9 +17,17 @@ type FirebaseConfig = {
   firestoreDatabaseId: string;
 };
 
-const firebaseConfig = Constants.expoConfig?.extra?.firebaseConfig as FirebaseConfig | undefined;
+const extraConfig = Constants.expoConfig?.extra?.firebaseConfig as FirebaseConfig | undefined;
+const firebaseConfig: FirebaseConfig = extraConfig ?? {
+  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
+  authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'fitness-tracker-a1244.firebaseapp.com',
+  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'fitness-tracker-a1244',
+  firestoreDatabaseId:
+    process.env.EXPO_PUBLIC_FIREBASE_DATABASE_ID ||
+    'ai-studio-strideforge-695ddbfe-331f-4861-953c-8b4467b7efa5',
+};
 const stepTrackerApiUrl = Constants.expoConfig?.extra?.stepTrackerApiUrl as string | undefined;
-if (!firebaseConfig) throw new Error('Firebase config is missing from the Expo app config.');
+if (!firebaseConfig.apiKey) throw new Error('Firebase config is missing from the Expo app config.');
 
 const app = initializeApp(firebaseConfig);
 export const auth: Auth = Platform.OS === 'web'
