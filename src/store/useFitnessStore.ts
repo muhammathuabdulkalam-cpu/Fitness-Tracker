@@ -247,7 +247,6 @@ export function useFitnessStore() {
       if (cachedRaw) {
         const cached = JSON.parse(cachedRaw) as Partial<ReturnType<typeof buildEmptyState>>;
         const looksEmptyDefault =
-          cached.profile?.name === 'Athlete' &&
           (!cached.weightEntries || cached.weightEntries.length === 0) &&
           (!cached.foodLogs || cached.foodLogs.length === 0);
         if (!looksEmptyDefault) {
