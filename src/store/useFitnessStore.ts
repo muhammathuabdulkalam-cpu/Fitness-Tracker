@@ -240,6 +240,7 @@ export function useFitnessStore() {
     const cacheKey = `afzyfit_cache_${uid}`;
 
     // Hydrate immediately from localStorage cache so the app stays usable even if Firestore quota is exceeded
+    let hasLocalCache = false;
     try {
       const cachedRaw = window.localStorage.getItem(cacheKey);
       if (cachedRaw) {
@@ -255,6 +256,7 @@ export function useFitnessStore() {
         if (Array.isArray(cached.cultAnalyses)) setCultAnalyses(cached.cultAnalyses);
         if (cached.dailySummaries) setDailySummaries(cached.dailySummaries);
         if (Array.isArray(cached.transformationPhotos)) setTransformationPhotos(cached.transformationPhotos);
+        hasLocalCache = true;
         setDataReady(true);
       }
     } catch {
@@ -282,7 +284,7 @@ export function useFitnessStore() {
         }
       } catch (err) {
         if (!cancelled) {
-          if (isQuotaError(err)) {
+          if (isQuotaError(err) && hasLocalCache) {
             console.warn('Firestore daily free quota exceeded — using local cached workspace.');
             setDataReady(true);
             return;
@@ -299,7 +301,7 @@ export function useFitnessStore() {
       if (cancelled) return;
 
       const onSnapErr = (op: OperationType, path: string) => (err: unknown) => {
-        if (isQuotaError(err)) {
+        if (isQuotaError(err) && hasLocalCache) {
           console.warn(`Firestore quota reached on ${path} — continuing with cached data.`);
           setDataReady(true);
           return;
