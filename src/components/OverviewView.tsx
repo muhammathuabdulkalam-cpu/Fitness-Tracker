@@ -271,8 +271,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     { label: 'Fiber', current: fiberG, target: targets.fiberG, barColor: 'bg-emerald-500' },
   ];
 
-  const { proteinStatus, alerts, recommendations, dayPhase, dailyGuidancePrompt } = monitorReport;
-  const actionableAlerts = alerts.filter((a) => a.severity !== 'informational');
+  const { proteinStatus, dayPhase, dailyGuidancePrompt } = monitorReport;
+
+  const SECTION_STATUS_STYLES = {
+    good: { dot: 'bg-emerald-400', label: 'text-emerald-300', border: 'border-white/[0.06] bg-[#0E0E13]/80' },
+    attention: { dot: 'bg-amber-400', label: 'text-amber-300', border: 'border-amber-500/25 bg-amber-950/20' },
+    warning: { dot: 'bg-orange-400', label: 'text-orange-300', border: 'border-orange-500/35 bg-orange-950/25' },
+    critical: { dot: 'bg-red-500', label: 'text-red-300', border: 'border-red-500/45 bg-red-950/35' },
+  } as const;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -506,8 +512,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
         </div>
 
-        {/* Dynamic time- & activity-aware daily prompt for the selected date */}
-        <div className="rounded-2xl bg-gradient-to-br from-[#181820] to-[#131318] border border-white/[0.08] p-3.5 sm:p-4 space-y-2.5">
+        {/* Unified heading-wise daily guidance prompt for the selected date */}
+        <div className="rounded-2xl bg-gradient-to-br from-[#181820] to-[#131318] border border-white/[0.08] p-3.5 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/30 text-[10px] font-semibold uppercase tracking-wider text-red-300">
               <Sparkles className="w-3 h-3" />
@@ -516,8 +522,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] font-mono text-zinc-400">{selectedDate}</span>
           </div>
           <p className="text-sm font-semibold text-white leading-snug">{dailyGuidancePrompt.headline}</p>
-          <p className="text-xs text-zinc-300 leading-relaxed">{dailyGuidancePrompt.promptText}</p>
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
+          <div className="flex flex-wrap gap-1.5">
             {dailyGuidancePrompt.focusChips.map((chip) => (
               <span
                 key={chip}
@@ -527,8 +532,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </span>
             ))}
           </div>
-          <p className="text-xs text-emerald-300/95 leading-relaxed pt-1 border-t border-white/[0.06]">
-            <span className="font-semibold text-emerald-300">Next:</span> {dailyGuidancePrompt.nextStep}
+
+          <div className="space-y-2 pt-1">
+            {dailyGuidancePrompt.sections.map((sec) => {
+              const st = SECTION_STATUS_STYLES[sec.status];
+              return (
+                <div key={sec.id} className={`rounded-xl border px-3 py-2.5 space-y-1 ${st.border}`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
+                    <h4 className={`text-[11px] font-bold uppercase tracking-wide ${st.label}`}>{sec.heading}</h4>
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">{sec.message}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="text-xs text-emerald-300/95 leading-relaxed pt-2 border-t border-white/[0.06]">
+            <span className="font-semibold text-emerald-300">Today&apos;s Next Step:</span> {dailyGuidancePrompt.nextStep}
           </p>
         </div>
 
@@ -542,36 +563,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="w-24 sm:w-32 h-2 rounded-full bg-zinc-700 overflow-hidden shrink-0" aria-label={`${proteinStatus.percentMet}% of protein target`}>
             <div className="h-full rounded-full bg-red-500" style={{ width: `${Math.min(100, proteinStatus.percentMet)}%` }} />
           </div>
-        </div>
-
-        <div className="space-y-2">
-          {actionableAlerts.slice(0, 2).map((alert) => {
-            const style = SEVERITY_STYLES[alert.severity];
-            const Icon = style.Icon;
-            return (
-              <div key={alert.id} data-severity={alert.severity} className={`rounded-2xl border px-3.5 py-3 space-y-1.5 ${style.container}`}>
-                <div className="flex items-center gap-2">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <h4 className="text-xs font-bold text-white">{alert.title}</h4>
-                </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">{alert.action}</p>
-              </div>
-            );
-          })}
-          {recommendations.slice(0, 2).map((rec) => (
-            <div key={rec.id} className="flex gap-2.5 rounded-2xl bg-[#18181E] border border-white/[0.06] px-3.5 py-3">
-              <Sparkles className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-xs font-semibold text-white">{rec.title}</p>
-                <p className="text-xs text-zinc-400 leading-relaxed">{rec.action}</p>
-              </div>
-            </div>
-          ))}
-          {proteinStatus.remainingG > 0 && proteinStatus.suggestions.length > 0 && (
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Protein idea: {proteinStatus.suggestions.slice(0, 2).map((item) => `${item.name} (${item.proteinG}g)`).join(' or ')}.
-            </p>
-          )}
         </div>
       </section>
 

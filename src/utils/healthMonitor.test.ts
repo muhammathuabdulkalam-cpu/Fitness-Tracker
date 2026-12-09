@@ -250,7 +250,12 @@ test('Incomplete/busy past days do not trigger false warnings today, and dailyGu
     },
   ];
 
-  // Morning of 2026-11-29 with 0 food logged yet, 4,200 steps done
+  // Morning of 2026-11-29 with 0 food logged yet, 4,200 steps done, and last weigh-in 2 days earlier (2026-11-27)
+  const twoDaysAgoWeight: WeightEntry = {
+    ...afzalCultWeight,
+    id: 'weight-2026-11-27',
+    date: '2026-11-27',
+  };
   const morningReport = buildHealthMonitorReport({
     selectedDate: '2026-11-29',
     now: new Date('2026-11-29T08:30:00'),
@@ -258,13 +263,17 @@ test('Incomplete/busy past days do not trigger false warnings today, and dailyGu
     targets,
     bodyComp: comp,
     foodLogs: busyPastLogs,
-    weightEntries: [afzalCultWeight],
+    weightEntries: [twoDaysAgoWeight],
     stepsByDate: { '2026-11-29': { date: '2026-11-29', totalSteps: 4200, sessions: [] } },
     workoutsByDate: {},
   });
 
   assert.ok(!morningReport.alerts.some((a) => a.id === 'multi-day-crash-diet' || a.id === 'multi-day-low-calories'));
   assert.equal(morningReport.dailyGuidancePrompt.timeWindowLabel, 'Morning Plan');
+  assert.equal(morningReport.dailyGuidancePrompt.daysSinceLastWeighIn, 2);
+  assert.equal(morningReport.dailyGuidancePrompt.sections.length, 4);
+  const weightSection = morningReport.dailyGuidancePrompt.sections.find((s) => s.id === 'weight_pace');
+  assert.ok(weightSection?.message.includes('2 days ago'));
   assert.ok(morningReport.dailyGuidancePrompt.promptText.includes('4,200 steps'));
 
   // Viewing empty past day (2026-11-26) shows Past Day Review without false crash warnings
