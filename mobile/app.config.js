@@ -1,7 +1,4 @@
-import type { ExpoConfig } from 'expo/config';
-import firebaseConfig from '../firebase-applet-config.json';
-
-const config: ExpoConfig = {
+module.exports = {
   name: 'AfzyFit Step Tracker',
   slug: 'afzyfit-step-tracker',
   version: '1.0.0',
@@ -32,14 +29,11 @@ const config: ExpoConfig = {
       backgroundColor: '#121216',
     },
   },
-  plugins: ['./plugins/withStepTracker'],
+  plugins: [],
   extra: {
     eas: {
       projectId: '58813f64-5fe1-412f-badf-6e9df874c2fa',
     },
-    firebaseConfig,
     stepTrackerApiUrl: process.env.EXPO_PUBLIC_STEP_TRACKER_API_URL || 'https://strideforge.onrender.com/api/step-tracker',
   },
 };
-
-export default config;

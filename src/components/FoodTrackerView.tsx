@@ -58,6 +58,8 @@ const SIZE_OPTIONS: Array<{ id: PortionSize; label: string; short: string; multi
   { id: 'large', label: 'Large', short: 'L · 1.35×', multiplier: 1.35 },
 ];
 
+type InputMode = 'photo' | 'search' | 'manual' | 'prompt';
+
 interface DetectedPlateRow {
   item: FoodCatalogItem;
   unit: FoodUnit;
@@ -209,7 +211,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   onAddCustomFood,
 }) => {
   const [selectedMeal, setSelectedMeal] = useState<MealType>('breakfast');
-  const [inputMode, setInputMode] = useState<'photo' | 'search' | 'manual'>('photo');
+  const [inputMode, setInputMode] = useState<InputMode>('photo');
   const [expandedMeals, setExpandedMeals] = useState<Record<MealType, boolean>>({
     breakfast: false,
     lunch: false,
@@ -238,6 +240,14 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const [foodSaveError, setFoodSaveError] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // Prompt Mode: Text + optional photo
+  const [promptText, setPromptText] = useState('');
+  const [promptImagePreview, setPromptImagePreview] = useState<string | null>(null);
+  const [promptImageBase64, setPromptImageBase64] = useState<string | null>(null);
+  const [promptImageMime, setPromptImageMime] = useState<string | null>(null);
+  const [aiTextResponse, setAiTextResponse] = useState<string | null>(null);
+  const promptImageInputRef = useRef<HTMLInputElement | null>(null);
 
   // In-app live camera stream (for mobile browsers/WebViews where OS file picker is blocked)
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -530,9 +540,20 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
       }
       const mealName = MEALS.find((m) => m.id === selectedMeal)?.label ?? selectedMeal;
       showToast(
-        `Added ${detectedPlateRows.length} photo item${detectedPlateRows.length === 1 ? '' : 's'} (${totalKcal} kcal) to ${mealName}`
+        `Added ${detectedPlateRows.length} item${detectedPlateRows.length === 1 ? '' : 's'} (${totalKcal} kcal) to ${mealName}`
       );
       setDetectedPlateRows([]);
+      setAiSources([]);
+      setAiTextResponse(null);
+      // Clear prompt mode state if in prompt mode
+      if (inputMode === 'prompt') {
+        setPromptText('');
+        setPromptImagePreview(null);
+        setPromptImageBase64(null);
+        setPromptImageMime(null);
+        if (promptImageInputRef.current) promptImageInputRef.current.value = '';
+      }
+      // Clear photo mode state
       setAiImagePreview(null);
       setAiImageBase64(null);
       setAiImageMime(null);
@@ -624,6 +645,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     imgBase64Override?: string | null,
     imgMimeOverride?: string | null
   ) => {
+    const isPromptMode = inputMode === 'prompt';
     const queryToUse = (queryOverride ?? (inputMode === 'photo' ? photoHint : searchQuery)).trim();
     const imgBase64 = imgBase64Override !== undefined ? imgBase64Override : aiImageBase64;
     const imgMime = imgMimeOverride !== undefined ? imgMimeOverride : aiImageMime;
@@ -635,6 +657,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
     setAiLoading(true);
     setAiError(null);
     setAiProviderBadge(null);
+    setAiTextResponse(null);
     try {
       const res = await fetch('/api/ai/analyze-food', {
         method: 'POST',
@@ -711,17 +734,26 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
       if (items.length === 0) {
         setAiError('Could not identify food items. Try a clearer photo or type the dish name.');
+        setAiTextResponse(null);
       } else {
         items.forEach((item) => onAddCustomFood(item));
-        setDetectedPlateRows(
-          items.map((item) => ({
-            item,
-            unit: item.defaultUnit,
-            quantity: item.defaultQuantity > 0 ? item.defaultQuantity : 1,
-            size: 'medium',
-          }))
-        );
-        if (!imgBase64 && items.length === 1) {
+        const detectedRows = items.map((item) => ({
+          item,
+          unit: item.defaultUnit,
+          quantity: item.defaultQuantity > 0 ? item.defaultQuantity : 1,
+          size: 'medium' as PortionSize,
+        }));
+        setDetectedPlateRows(detectedRows);
+
+        // Generate chat-like AI text response
+        const itemNames = items.map(i => i.name).join(', ');
+        const totalCal = items.reduce((sum, i) => sum + (i.per100g.calories * (i.defaultQuantity > 0 ? i.defaultQuantity : 1) * (getUnitGramWeight(i.defaultUnit, i.unitWeights) / 100)), 0);
+        const summary = `I found ${items.length} item${items.length === 1 ? '' : 's'} in your meal: ${itemNames}. Estimated total: ~${Math.round(totalCal)} kcal. You can adjust portions below, then tap "Add All" to log to ${MEALS.find((m) => m.id === selectedMeal)?.label}.`;
+        setAiTextResponse(summary);
+
+        // In Prompt mode, show detected items for review (don't auto-add)
+        // User will click "Add All" to confirm
+        if (!isPromptMode && !imgBase64 && items.length === 1) {
           openFoodPortionSheet(items[0]);
         }
       }
@@ -1034,7 +1066,7 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
 
         {/* Input Method Tabs */}
         <div
-          className="grid grid-cols-3 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
+          className="grid grid-cols-4 gap-1 p-1 bg-[#18181E] border border-white/[0.06] rounded-2xl"
           role="tablist"
           aria-label="Food logging method"
         >
@@ -1067,6 +1099,21 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
             Search &amp; AI
+          </button>
+          <button
+            id="food-tab-prompt"
+            type="button"
+            role="tab"
+            aria-selected={inputMode === 'prompt'}
+            onClick={() => setInputMode('prompt')}
+            className={`min-h-[42px] px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap border-b-2 ${
+              inputMode === 'prompt'
+                ? 'bg-red-600/20 text-white border-red-500'
+                : 'text-zinc-400 hover:text-white border-transparent'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            Prompt
           </button>
           <button
             id="food-tab-manual"
@@ -1328,7 +1375,326 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </div>
         )}
 
-        {/* 3. DEDICATED CUSTOM / MANUAL FOOD ENTRY */}
+        {/* 3. PROMPT MODE: Text + Optional Photo for AI Analysis */}
+        {inputMode === 'prompt' && (
+          <div role="tabpanel" aria-labelledby="food-tab-prompt" className="space-y-3">
+            <div className="p-4 bg-[#18181E] border border-white/[0.08] rounded-2xl space-y-4">
+              <div>
+                <p className="text-xs font-semibold text-zinc-200">
+                  Describe Your Meal to {MEALS.find((m) => m.id === selectedMeal)?.label}
+                </p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Type what you ate (e.g. "2 masala dosa with sambar", "chicken biryani 300g") and optionally add a photo
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <label htmlFor="prompt-text" className="block text-[11px] font-medium text-zinc-400 mb-1.5">
+                  What did you eat? *
+                </label>
+                <textarea
+                  id="prompt-text"
+                  required
+                  placeholder="e.g. 2 masala dosa with sambar and chutney, or chicken biryani 300g, or just 'paneer butter masala with 2 naan'..."
+                  value={promptText}
+                  onChange={(e) => {
+                    setPromptText(e.target.value);
+                    setAiError(null);
+                  }}
+                  rows={3}
+                  className="w-full min-h-[90px] px-3 py-2.5 text-base sm:text-sm bg-[#09090B] text-white placeholder:text-zinc-500 border border-white/10 rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+                <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+                  <ImagePlus className="w-4 h-4 text-red-400 shrink-0" />
+                  Add Photo (Optional)
+                </label>
+                {promptImagePreview ? (
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={promptImagePreview}
+                        alt="Meal photo preview"
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-white/10"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white">Photo attached</p>
+                        <p className="text-[11px] text-zinc-400">Will be analyzed with your description</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptImagePreview(null);
+                        setPromptImageBase64(null);
+                        setPromptImageMime(null);
+                        if (promptImageInputRef.current) promptImageInputRef.current.value = '';
+                      }}
+                      aria-label="Remove meal photo"
+                      className="w-9 h-9 rounded-xl bg-[#09090B] text-zinc-400 hover:text-red-400 flex items-center justify-center shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <input
+                    ref={promptImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setAiError(null);
+                      try {
+                        const { dataUrl, base64, mime } = await compressMealPhotoForAI(file);
+                        setPromptImagePreview(dataUrl);
+                        setPromptImageBase64(base64);
+                        setPromptImageMime(mime);
+                      } catch (err) {
+                        setAiError(err instanceof Error ? err.message : 'Failed to read meal image.');
+                      }
+                    }}
+                    className="block w-full text-xs text-zinc-300 bg-[#09090B] border border-white/15 rounded-xl p-1.5 cursor-pointer file:mr-3 file:min-h-[42px] file:px-4 file:py-2 file:rounded-lg file:border-0 file:bg-red-600 file:hover:bg-red-500 file:text-white file:text-xs file:font-bold file:cursor-pointer"
+                  />
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={aiLoading || !promptText.trim()}
+                onClick={() => void runAISearch(promptText, promptImageBase64, promptImageMime)}
+                className="w-full min-h-[48px] px-4 py-2.5 text-sm font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl flex items-center justify-center gap-2 transition-colors"
+              >
+                {aiLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Analyzing...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    Analyze
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* AI Analysis Results - Show detected items for review before adding */}
+            {detectedPlateRows.length > 0 && (
+              <div className="space-y-3 pt-1">
+                {/* Chat-like AI Response */}
+                {aiTextResponse && (
+                  <div className="flex items-start gap-3 p-3 rounded-2xl bg-[#0A0A0C] border border-white/10">
+                    <div className="w-8 h-8 rounded-full bg-red-600/20 border border-red-500/30 flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4 text-red-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-red-300 mb-1">AfzyFit AI</p>
+                      <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap">{aiTextResponse}</p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3.5 rounded-2xl bg-red-600/15 border border-red-500/40 space-y-3">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-red-300 font-semibold">
+                      AI Analysis Result ({detectedPlateRows.length} item{detectedPlateRows.length === 1 ? '' : 's'})
+                    </p>
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
+                      <span className="text-xl font-extrabold font-mono tabular-nums text-white">
+                        {detectedPlateTotals.calories.toLocaleString()} kcal
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-zinc-300">
+                        · P {detectedPlateTotals.protein}g · C {detectedPlateTotals.carbs}g · F {detectedPlateTotals.fat}g
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleLogAllDetectedPlate}
+                      className="flex-1 sm:flex-none min-h-[42px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" />
+                      Add All ({detectedPlateTotals.calories} kcal) to {MEALS.find((m) => m.id === selectedMeal)?.label}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetectedPlateRows([]);
+                        setAiSources([]);
+                        setAiTextResponse(null);
+                        setPromptText('');
+                        setPromptImagePreview(null);
+                        setPromptImageBase64(null);
+                        setPromptImageMime(null);
+                        if (promptImageInputRef.current) promptImageInputRef.current.value = '';
+                      }}
+                      aria-label="Clear analysis"
+                      className="min-h-[42px] px-3 text-xs font-medium text-zinc-300 hover:text-white bg-[#18181E] border border-white/10 rounded-xl shrink-0"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded-2xl overflow-hidden bg-[#18181E]">
+                  {detectedPlateRows.map((row, idx) => {
+                    const rowUnits = getAvailableUnitsForFood(row.item);
+                    const rowSupportsSize = supportsPortionSize(row.item.name, row.unit);
+                    const effectiveRowSize: PortionSize = rowSupportsSize ? row.size : 'medium';
+                    const mult = getSizeMultiplier(effectiveRowSize);
+                    const rowCalc = calculateFoodNutrition(
+                      row.item.per100g,
+                      scaleUnitWeights(row.item.unitWeights, mult),
+                      row.unit,
+                      row.unit === 'g' || row.unit === 'ml' ? row.quantity * mult : row.quantity
+                    );
+                    return (
+                      <div
+                        key={row.item.id}
+                        className="px-3.5 py-3 space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3"
+                      >
+                        <div className="flex items-start justify-between gap-2 min-w-0 sm:flex-1">
+                          <button
+                            type="button"
+                            onClick={() => openFoodPortionSheet(row.item)}
+                            className="text-left min-w-0 flex-1"
+                          >
+                            <p className="text-sm font-semibold text-white truncate">{row.item.name}</p>
+                            <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                              {rowCalc.gramsEquivalent}g · P {rowCalc.protein}g · C {rowCalc.carbs}g · F {rowCalc.fat}g
+                            </p>
+                          </button>
+                          <span className="sm:hidden text-sm font-bold font-mono tabular-nums text-red-400 whitespace-nowrap shrink-0">
+                            {rowCalc.calories} kcal
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {rowSupportsSize && (
+                            <select
+                              aria-label={`Size for ${row.item.name}`}
+                              value={row.size}
+                              onChange={(e) => {
+                                const nextSize = e.target.value as PortionSize;
+                                setDetectedPlateRows((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, size: nextSize } : r))
+                                );
+                              }}
+                              className="min-h-[38px] px-1.5 py-1 text-xs bg-[#09090B] text-zinc-200 border border-white/10 rounded-xl"
+                            >
+                              <option value="small">Small</option>
+                              <option value="medium">Med</option>
+                              <option value="large">Large</option>
+                            </select>
+                          )}
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.1"
+                            aria-label={`Quantity for ${row.item.name}`}
+                            value={row.quantity}
+                            onChange={(e) => {
+                              const nextQty = Math.max(0.1, Number(e.target.value) || 0.1);
+                              setDetectedPlateRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, quantity: nextQty } : r))
+                              );
+                            }}
+                            className="w-14 min-h-[38px] px-2 py-1 text-xs font-mono tabular-nums bg-[#09090B] text-white border border-white/10 rounded-xl"
+                          />
+                          <select
+                            aria-label={`Unit for ${row.item.name}`}
+                            value={row.unit}
+                            onChange={(e) => {
+                              const nextUnit = e.target.value as FoodUnit;
+                              setDetectedPlateRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, unit: nextUnit } : r))
+                              );
+                            }}
+                            className="flex-1 sm:flex-none min-h-[38px] px-2 py-1 text-xs bg-[#09090B] text-white border border-white/10 rounded-xl"
+                          >
+                            {rowUnits.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="hidden sm:inline-block w-16 text-right text-sm font-bold font-mono tabular-nums text-red-400">
+                            {rowCalc.calories} kcal
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setFoodSaveError(null);
+                              try {
+                                const calc = await logCatalogItem(row.item, row.unit, row.quantity, row.size);
+                                showToast(`Added ${row.item.name} (${calc.calories} kcal)`);
+                                setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
+                                if (detectedPlateRows.length === 1) {
+                                  setPromptText('');
+                                  setPromptImagePreview(null);
+                                  setPromptImageBase64(null);
+                                  setPromptImageMime(null);
+                                  setAiTextResponse(null);
+                                  if (promptImageInputRef.current) promptImageInputRef.current.value = '';
+                                }
+                              } catch (err) {
+                                showFoodSaveError(
+                                  err instanceof Error ? err.message : 'Could not save the food entry.'
+                                );
+                              }
+                            }}
+                            className="min-h-[38px] px-3 py-1 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-500 whitespace-nowrap"
+                          >
+                            + Add
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetectedPlateRows((prev) => prev.filter((_, i) => i !== idx));
+                              // Clear AI response if no items left
+                              if (detectedPlateRows.length === 1) {
+                                setAiTextResponse(null);
+                              }
+                            }}
+                            aria-label={`Dismiss ${row.item.name}`}
+                            className="min-w-[32px] min-h-[38px] flex items-center justify-center text-zinc-500 hover:text-red-400"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {aiSources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] text-zinc-500">Sources:</span>
+                    {aiSources.map((src) => (
+                      <a
+                        key={src.uri}
+                        href={src.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#18181E] border border-white/10 hover:border-red-500/50 text-[10px] text-zinc-300 hover:text-white"
+                      >
+                        <ExternalLink className="w-2.5 h-2.5 text-red-400 shrink-0" />
+                        <span className="truncate max-w-[140px]">{src.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. DEDICATED CUSTOM / MANUAL FOOD ENTRY */}
         {inputMode === 'manual' && (
           <div role="tabpanel" aria-labelledby="food-tab-manual">
             <form onSubmit={handleCreateCustomFood} className="p-4 bg-[#18181E] border border-white/[0.08] rounded-2xl space-y-3" noValidate>
@@ -1656,8 +2022,8 @@ export const FoodTrackerView: React.FC<FoodTrackerViewProps> = ({
           </p>
         )}
 
-        {/* AUTO-COUNTED DETECTED PLATE ITEMS BREAKDOWN */}
-        {detectedPlateRows.length > 0 && (
+        {/* AUTO-COUNTED DETECTED PLATE ITEMS BREAKDOWN (for Photo/Search modes only - Prompt has its own) */}
+        {detectedPlateRows.length > 0 && inputMode !== 'prompt' && (
           <div className="space-y-3 pt-1">
             <div className="p-3.5 rounded-2xl bg-red-600/15 border border-red-500/40 space-y-3">
               <div>
