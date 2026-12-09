@@ -271,7 +271,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     { label: 'Fiber', current: fiberG, target: targets.fiberG, barColor: 'bg-emerald-500' },
   ];
 
-  const { proteinStatus, alerts, recommendations, dayPhase } = monitorReport;
+  const { proteinStatus, alerts, recommendations, dayPhase, dailyGuidancePrompt } = monitorReport;
+  const actionableAlerts = alerts.filter((a) => a.severity !== 'informational');
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -505,6 +506,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
         </div>
 
+        {/* Dynamic time- & activity-aware daily prompt for the selected date */}
+        <div className="rounded-2xl bg-gradient-to-br from-[#181820] to-[#131318] border border-white/[0.08] p-3.5 sm:p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/30 text-[10px] font-semibold uppercase tracking-wider text-red-300">
+              <Sparkles className="w-3 h-3" />
+              {dailyGuidancePrompt.timeWindowLabel}
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400">{selectedDate}</span>
+          </div>
+          <p className="text-sm font-semibold text-white leading-snug">{dailyGuidancePrompt.headline}</p>
+          <p className="text-xs text-zinc-300 leading-relaxed">{dailyGuidancePrompt.promptText}</p>
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {dailyGuidancePrompt.focusChips.map((chip) => (
+              <span
+                key={chip}
+                className="px-2 py-1 rounded-lg bg-[#0E0E12] border border-white/[0.06] text-[10.5px] font-mono text-zinc-300"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs text-emerald-300/95 leading-relaxed pt-1 border-t border-white/[0.06]">
+            <span className="font-semibold text-emerald-300">Next:</span> {dailyGuidancePrompt.nextStep}
+          </p>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#18181E] border border-white/[0.06] px-3.5 py-3">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-white">Protein</p>
@@ -518,10 +545,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         <div className="space-y-2">
-          {alerts.length === 0 && recommendations.length === 0 && proteinStatus.suggestions.length === 0 ? (
-            <p className="text-xs text-emerald-300">You&apos;re on track today. Keep following your daily targets.</p>
-          ) : null}
-          {alerts.slice(0, 2).map((alert) => {
+          {actionableAlerts.slice(0, 2).map((alert) => {
             const style = SEVERITY_STYLES[alert.severity];
             const Icon = style.Icon;
             return (

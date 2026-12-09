@@ -67,10 +67,19 @@ export interface PersonalizedRecommendation {
 
 export type DayPhase = 'morning' | 'afternoon' | 'evening' | 'end_of_day' | 'upcoming' | 'empty_past';
 
+export interface DailyGuidancePrompt {
+  timeWindowLabel: string;
+  headline: string;
+  promptText: string;
+  focusChips: string[];
+  nextStep: string;
+}
+
 export interface HealthMonitorReport {
   dayPhase: DayPhase;
   completedMeals: MealType[];
   remainingMeals: MealType[];
+  dailyGuidancePrompt: DailyGuidancePrompt;
   alerts: HealthAlert[];
   proteinStatus: SmartProteinStatus;
   recommendations: PersonalizedRecommendation[];
@@ -243,8 +252,10 @@ export function buildHealthMonitorReport(params: {
   );
 
   const byDate = summarizeDailyNutrition(foodLogs);
+  // Only treat past days with >= 2 logged meals as complete days for multi-day under-eating patterns,
+  // so busy days where the user skipped logging or only logged 1 quick snack don't cause false alarms.
   const pastLoggedDates = Array.from(byDate.keys())
-    .filter((d) => d < todayISO)
+    .filter((d) => d < todayISO && (byDate.get(d)?.meals.size ?? 0) >= 2)
     .sort((a, b) => b.localeCompare(a))
     .slice(0, 7);
 
@@ -766,10 +777,131 @@ export function buildHealthMonitorReport(params: {
         : 'Pair post-workout meals with 30–40 g protein and adequate sleep for recovery.',
   });
 
+  // --- E. OVERALL DAILY GUIDANCE PROMPT (strictly scoped to selectedDate's activities & time of day) ---
+  const stepGoal = Math.max(1, profile.dailyStepGoal);
+  const stepsRemaining = Math.max(0, stepGoal - todaySteps);
+  const stepPctDone = Math.min(100, Math.round((todaySteps / stepGoal) * 100));
+  const hasWorkoutToday = todayWorkoutTotals.completedSets > 0;
+  const workoutLabel = workoutsByDate[selectedDate]?.routineName || 'Gym workout';
+  const focusChips = [
+    `Meals: ${completedMeals.length}/4 logged`,
+    `Steps: ${todaySteps.toLocaleString()} / ${stepGoal.toLocaleString()}`,
+    hasWorkoutToday
+      ? `Gym: ${todayWorkoutTotals.completedSets} sets (${todayWorkoutTotals.caloriesBurned} kcal)`
+      : 'Gym: Not logged yet',
+  ];
+
+  const buildActivityClause = () => {
+    const parts: string[] = [];
+    if (todaySteps === 0) {
+      parts.push(`0 steps logged yet toward your ${stepGoal.toLocaleString()} goal`);
+    } else if (stepsRemaining > 0) {
+      parts.push(`${todaySteps.toLocaleString()} steps done (${stepPctDone}% of goal, ${stepsRemaining.toLocaleString()} left)`);
+    } else {
+      parts.push(`step goal hit (${todaySteps.toLocaleString()} steps)`);
+    }
+
+    if (hasWorkoutToday) {
+      parts.push(`${workoutLabel} completed (${todayWorkoutTotals.completedSets} sets, ${todayWorkoutTotals.caloriesBurned} kcal burned)`);
+    } else {
+      parts.push('no gym session logged yet');
+    }
+    return parts.join(' and ');
+  };
+
+  let dailyGuidancePrompt: DailyGuidancePrompt;
+  if (dayPhase === 'morning') {
+    const mealIdea = remainingPro > 30 ? Math.min(40, Math.round(targets.proteinG / 4)) : remainingPro;
+    dailyGuidancePrompt = {
+      timeWindowLabel: 'Morning Plan',
+      headline:
+        dayLogs.length === 0
+          ? `Fresh day ahead — ${targets.targetCalories.toLocaleString()} kcal & ${targets.proteinG} g protein budgeted`
+          : `Morning off to a start — ${dayTotals.calories.toLocaleString()} kcal & ${dayTotals.protein} g protein logged`,
+      promptText:
+        dayLogs.length === 0
+          ? `You haven't logged meals yet this morning, which is completely normal. You have ${remainingMealLabels || 'all 4 meals'} ahead, plus ${buildActivityClause()}.`
+          : `Great start with ${completedMealLabels}! You still have ${remainingKcal.toLocaleString()} kcal and ${remainingPro} g protein across ${remainingMealLabels || 'the rest of the day'}, with ${buildActivityClause()}.`,
+      focusChips,
+      nextStep:
+        dayLogs.length === 0
+          ? `Start with a ~${mealIdea} g protein breakfast and aim for an early walk or morning workout.`
+          : stepsRemaining > 0 && !hasWorkoutToday
+          ? `Keep momentum: aim for a midday walk (${Math.min(3000, stepsRemaining).toLocaleString()} steps) and plan ~${Math.round(remainingPro / Math.max(1, remainingMeals.length))} g protein for Lunch.`
+          : `Keep ${remainingPro} g protein spread across ${remainingMealLabels || 'remaining meals'}.`,
+    };
+  } else if (dayPhase === 'afternoon') {
+    dailyGuidancePrompt = {
+      timeWindowLabel: 'Afternoon Check-In',
+      headline:
+        dayLogs.length === 0
+          ? `Midday check-in — log Lunch or Breakfast when ready`
+          : `${dayTotals.calories.toLocaleString()} / ${targets.targetCalories.toLocaleString()} kcal logged so far today`,
+      promptText:
+        dayLogs.length === 0
+          ? `No meals logged yet for ${selectedDate}. Focus on getting a protein-rich Lunch (${Math.min(45, Math.round(targets.proteinG * 0.3))} g+ protein) so you don't have to cram calories tonight. Today's activity: ${buildActivityClause()}.`
+          : `You've logged ${completedMealLabels} (${dayTotals.protein} g / ${targets.proteinG} g protein), leaving ${remainingKcal.toLocaleString()} kcal and ${remainingPro} g protein for ${remainingMealLabels || 'today'}. Activity: ${buildActivityClause()}.`,
+      focusChips,
+      nextStep:
+        remainingPro > 25
+          ? `Target ~${Math.round(remainingPro / Math.max(1, remainingMeals.length))} g protein in your next meal${stepsRemaining > 2000 ? ' and fit in a brisk walk' : ''}.`
+          : `Steady pacing — stay hydrated and finish ${remainingMealLabels || 'your remaining targets'}.`,
+    };
+  } else if (dayPhase === 'evening') {
+    dailyGuidancePrompt = {
+      timeWindowLabel: 'Evening Wrap-Up',
+      headline:
+        remainingKcal > 0
+          ? `${remainingKcal.toLocaleString()} kcal & ${remainingPro} g protein left for Evening / Dinner`
+          : `Calorie target reached — focus on recovery & protein quality`,
+      promptText: `Heading into the evening for ${selectedDate}: ${dayTotals.calories.toLocaleString()} kcal and ${dayTotals.protein} g protein logged across ${completedMealLabels || 'no meals yet'}, with ${buildActivityClause()}.`,
+      focusChips,
+      nextStep:
+        remainingPro > 20
+          ? `Build Dinner around ${suggestedFoods[0]?.name ?? 'a lean protein source'} (+${Math.min(remainingPro, 45)} g protein)${stepsRemaining > 1500 ? ` and a ${Math.min(2000, stepsRemaining).toLocaleString()}-step post-dinner walk` : ''}.`
+          : stepsRemaining > 1500
+          ? `A short evening walk (${stepsRemaining.toLocaleString()} steps left) will close out your daily step goal.`
+          : `Finish light if hungry and prioritize sleep for recovery.`,
+    };
+  } else if (dayPhase === 'empty_past') {
+    dailyGuidancePrompt = {
+      timeWindowLabel: 'Past Day Review',
+      headline: `No meals logged on ${selectedDate} — excluded from warnings`,
+      promptText: `You didn't log food on ${selectedDate} (busy day or skipped tracking). Your dashboard keeps today's guidance clean without penalizing missed past logs. On ${selectedDate}, activity was: ${buildActivityClause()}.`,
+      focusChips,
+      nextStep: `No action needed unless you want to backfill ${selectedDate}'s meals for your 7-day chart.`,
+    };
+  } else if (dayPhase === 'upcoming') {
+    dailyGuidancePrompt = {
+      timeWindowLabel: 'Upcoming Day Plan',
+      headline: `Planned budget: ${targets.targetCalories.toLocaleString()} kcal · ${targets.proteinG} g protein`,
+      promptText: `For ${selectedDate}, your personalized plan is ${targets.targetCalories.toLocaleString()} kcal (${targets.proteinG} g protein, ${targets.carbsG} g carbs, ${targets.fatG} g fat) and ${stepGoal.toLocaleString()} steps.`,
+      focusChips,
+      nextStep: `Plan protein anchors across Breakfast, Lunch, Evening Snacks, and Dinner.`,
+    };
+  } else {
+    // end_of_day (today or past day with logs)
+    const calDiff = dayTotals.calories - targets.targetCalories;
+    dailyGuidancePrompt = {
+      timeWindowLabel: selectedDate === todayISO ? 'End-of-Day Summary' : `Day Summary · ${selectedDate}`,
+      headline:
+        Math.abs(calDiff) <= 200 && remainingPro <= 15
+          ? `Strong day — nutrition and activity aligned with your goal`
+          : `Finished at ${dayTotals.calories.toLocaleString()} kcal & ${dayTotals.protein} g protein`,
+      promptText: `For ${selectedDate}: ${dayTotals.calories.toLocaleString()} / ${targets.targetCalories.toLocaleString()} kcal and ${dayTotals.protein} / ${targets.proteinG} g protein across ${completedMealLabels || 'logged meals'}. Activity: ${buildActivityClause()}.`,
+      focusChips,
+      nextStep:
+        remainingPro > 20
+          ? `Add a quick protein option tomorrow (+${remainingPro} g gap today) and keep ${stepGoal.toLocaleString()} steps consistent.`
+          : `Great consistency — rest well and carry this rhythm into tomorrow.`,
+    };
+  }
+
   return {
     dayPhase,
     completedMeals,
     remainingMeals,
+    dailyGuidancePrompt,
     alerts,
     proteinStatus,
     recommendations,

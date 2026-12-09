@@ -204,3 +204,84 @@ test('Rapid weight loss triggers immediate critical warning even in the morning'
   assert.ok(report.alerts.some((a) => a.id === 'muscle-loss-trend' && a.severity === 'warning'));
 });
 
+test('Incomplete/busy past days do not trigger false warnings today, and dailyGuidancePrompt adapts to selected day activities', () => {
+  const comp = extractBodyComposition(afzalCultWeight, null, 91);
+  const targets = calculateDailyTargets(afzalProfile, comp);
+
+  // Two past days where user was busy and only logged 1 quick snack (< 2 meals)
+  const busyPastLogs: FoodLogEntry[] = [
+    {
+      id: 'busy-1',
+      date: '2026-11-27',
+      meal: 'breakfast',
+      foodId: 'boiled-egg',
+      foodName: 'Boiled Whole Egg',
+      category: 'Protein',
+      unit: 'piece',
+      quantity: 1,
+      gramsEquivalent: 50,
+      calories: 78,
+      protein: 6.3,
+      carbs: 0.6,
+      fat: 5.3,
+      fiber: 0,
+      per100g: { calories: 155, protein: 12.6, carbs: 1.1, fat: 10.6, fiber: 0 },
+      unitWeights: { piece: 50 },
+      timestamp: '2026-11-27T09:00:00.000Z',
+    },
+    {
+      id: 'busy-2',
+      date: '2026-11-28',
+      meal: 'evening_snack',
+      foodId: 'boiled-egg',
+      foodName: 'Boiled Whole Egg',
+      category: 'Protein',
+      unit: 'piece',
+      quantity: 2,
+      gramsEquivalent: 100,
+      calories: 155,
+      protein: 12.6,
+      carbs: 1.1,
+      fat: 10.6,
+      fiber: 0,
+      per100g: { calories: 155, protein: 12.6, carbs: 1.1, fat: 10.6, fiber: 0 },
+      unitWeights: { piece: 50 },
+      timestamp: '2026-11-28T18:00:00.000Z',
+    },
+  ];
+
+  // Morning of 2026-11-29 with 0 food logged yet, 4,200 steps done
+  const morningReport = buildHealthMonitorReport({
+    selectedDate: '2026-11-29',
+    now: new Date('2026-11-29T08:30:00'),
+    profile: afzalProfile,
+    targets,
+    bodyComp: comp,
+    foodLogs: busyPastLogs,
+    weightEntries: [afzalCultWeight],
+    stepsByDate: { '2026-11-29': { date: '2026-11-29', totalSteps: 4200, sessions: [] } },
+    workoutsByDate: {},
+  });
+
+  assert.ok(!morningReport.alerts.some((a) => a.id === 'multi-day-crash-diet' || a.id === 'multi-day-low-calories'));
+  assert.equal(morningReport.dailyGuidancePrompt.timeWindowLabel, 'Morning Plan');
+  assert.ok(morningReport.dailyGuidancePrompt.promptText.includes('4,200 steps'));
+
+  // Viewing empty past day (2026-11-26) shows Past Day Review without false crash warnings
+  const emptyPastReport = buildHealthMonitorReport({
+    selectedDate: '2026-11-26',
+    now: new Date('2026-11-29T08:30:00'),
+    profile: afzalProfile,
+    targets,
+    bodyComp: comp,
+    foodLogs: busyPastLogs,
+    weightEntries: [afzalCultWeight],
+    stepsByDate: { '2026-11-26': { date: '2026-11-26', totalSteps: 8500, sessions: [] } },
+    workoutsByDate: {},
+  });
+
+  assert.equal(emptyPastReport.dayPhase, 'empty_past');
+  assert.equal(emptyPastReport.dailyGuidancePrompt.timeWindowLabel, 'Past Day Review');
+  assert.ok(emptyPastReport.dailyGuidancePrompt.promptText.includes('8,500 steps'));
+});
+
