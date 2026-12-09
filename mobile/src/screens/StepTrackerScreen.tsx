@@ -508,11 +508,12 @@ export function StepTrackerScreen() {
       ? Math.max(dayRecord.mobileSteps, nativeStatus.steps)
       : dayRecord.mobileSteps;
   const totalSteps = Math.max(dayRecord.totalSteps, sessionStepsSum + activeMobileSteps);
+  const unattributedSteps = Math.max(0, totalSteps - sessionStepsSum - activeMobileSteps);
   const goalPercent = Math.min(100, Math.round((totalSteps / Math.max(1, profile.dailyStepGoal)) * 100));
 
   const dayMetrics = useMemo(() => {
     const mobileMetrics = calculateStepMetrics(
-      activeMobileSteps,
+      activeMobileSteps + unattributedSteps,
       profile.currentWeightKg,
       profile.heightCm,
       profile.gender,
@@ -539,7 +540,7 @@ export function StepTrackerScreen() {
         moveMinutes: mobileMetrics.moveMinutes,
       }
     );
-  }, [activeMobileSteps, dayRecord.sessions, profile]);
+  }, [activeMobileSteps, unattributedSteps, dayRecord.sessions, profile]);
 
   const moveGoalPercent = Math.min(
     100,
