@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install app dependencies
-        run: npm ci --prefix mobile
+        run: npm install --prefix mobile --legacy-peer-deps
       - name: Generate Android project
         run: npx expo prebuild --platform android --clean
         working-directory: mobile
