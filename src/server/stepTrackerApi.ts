@@ -89,15 +89,14 @@ function sendError(res: Response, error: unknown): void {
 }
 
 function originIsAllowed(origin: string): boolean {
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
   const configuredOrigins = (process.env.STEP_TRACKER_ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
   const allowedOrigins = new Set([
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-    'http://localhost:8081',
-    'http://127.0.0.1:8081',
     'https://strideforge.onrender.com',
     ...configuredOrigins,
   ]);
@@ -185,9 +184,14 @@ export function createStepTrackerApiRouter() {
       if (!user.exists) throw new StepTrackerError(404, 'Your AfzyFit profile is not ready yet.');
       const profile = user.data() ?? {};
       const dailySteps = steps.data() ?? {};
+      const initialSteps = Math.max(0, Math.min(300000, Math.round(Number(dailySteps.mobileSteps) || 0)));
+      const totalSteps = Math.max(initialSteps, Math.min(300000, Math.round(Number(dailySteps.totalSteps) || 0)));
+      const manualSteps = Math.max(0, totalSteps - initialSteps);
       res.json({
         dailyStepGoal: Math.max(500, Math.min(150000, Math.round(Number(profile.dailyStepGoal) || 10000))),
-        initialSteps: Math.max(0, Math.min(300000, Math.round(Number(dailySteps.mobileSteps) || 0))),
+        initialSteps,
+        totalSteps,
+        manualSteps,
         currentWeightKg: Math.max(30, Math.min(350, Number(profile.currentWeightKg) || 70)),
         heightCm: Math.max(80, Math.min(260, Number(profile.heightCm) || 170)),
         gender: profile.gender === 'female' || profile.gender === 'other' ? profile.gender : 'male',
@@ -234,6 +238,61 @@ export function createStepTrackerApiRouter() {
         };
         transaction.set(stepsRef, next);
         return { totalSteps: next.totalSteps, mobileSteps };
+      });
+      res.json(saved);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post('/manual-session', async (req, res) => {
+    try {
+      const decoded = await verifyUser(req);
+      const session = req.body?.session as Record<string, unknown> | undefined;
+      const date = session?.date;
+      const stepsVal = Number(session?.steps);
+      if (!session || !isValidDate(date) || !Number.isInteger(stepsVal) || stepsVal < 1 || stepsVal > 100000) {
+        throw new StepTrackerError(400, 'Enter a valid date and step count (1–100,000).');
+      }
+
+      const { db } = getStore();
+      const userRef = db.collection('users').doc(decoded.uid);
+      const stepsRef = userRef.collection('steps').doc(date);
+      const saved = await db.runTransaction(async (transaction) => {
+        const user = await transaction.get(userRef);
+        if (!user.exists) throw new StepTrackerError(404, 'Your AfzyFit profile is not ready yet.');
+        const existingSnap = await transaction.get(stepsRef);
+        const old = existingSnap.data() ?? {};
+        const oldSessions = Array.isArray(old.sessions) ? old.sessions : [];
+        const cleanSession = {
+          id: typeof session.id === 'string' && session.id.length > 0 ? session.id : `manual-${Date.now()}`,
+          date,
+          startedAt: typeof session.startedAt === 'string' ? session.startedAt : new Date().toISOString(),
+          durationSeconds: Math.max(60, Math.round(Number(session.durationSeconds) || 600)),
+          steps: stepsVal,
+          distanceKm: Math.max(0, Number(session.distanceKm) || 0),
+          caloriesBurned: Math.max(0, Math.round(Number(session.caloriesBurned) || 0)),
+          ...(typeof session.pace === 'string' ? { pace: session.pace } : {}),
+          source: 'manual',
+        };
+        const sessions = [...oldSessions, cleanSession].slice(-100);
+        const manualSteps = sessions.reduce((sum: number, item: unknown) => {
+          const v = Number((item as { steps?: unknown })?.steps);
+          return sum + (Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+        }, 0);
+        const mobileSteps = Math.max(0, Math.round(Number(old.mobileSteps) || 0));
+        const next = {
+          userId: decoded.uid,
+          date,
+          totalSteps: Math.min(300000, manualSteps + mobileSteps),
+          sessions,
+          mobileSteps,
+          trackerActive: Boolean(old.trackerActive),
+          createdAt: old.createdAt ?? FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        transaction.set(stepsRef, next);
+        return { totalSteps: next.totalSteps, mobileSteps, manualSteps };
       });
       res.json(saved);
     } catch (error) {

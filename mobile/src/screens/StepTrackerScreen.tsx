@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,23 +8,27 @@ import {
   TouchableOpacity,
   Alert,
   Platform,
-  Vibration,
   TextInput,
   Modal,
+  AppState,
+  PermissionsAndroid,
+  ActivityIndicator,
 } from 'react-native';
-import { Accelerometer } from 'expo-sensors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Rect, Line, Text as SvgText } from 'react-native-svg';
+import { onAuthStateChanged, signInWithCustomToken, type User } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 
-import {
-  createStepDetectorState,
-  processAccelSample,
-  calculateStepMetrics,
-  type StepDetectorState,
-  type AccelSample,
-  type StepPace,
-  DEFAULT_PEDOMETER_CONFIG,
-} from '../utils/pedometer';
+import { auth, appConfig, db } from '../firebase';
+import StepTrackerNative, { type NativeStepStatus } from '../StepTrackerNative';
+import { calculateStepMetrics, type StepPace } from '../utils/pedometer';
+
+const API_BASE = (
+  Platform.OS === 'web' && __DEV__
+    ? 'http://localhost:3000/api/step-tracker'
+    : appConfig.stepTrackerApiUrl
+).replace(/\/+$/, '');
+const SYNC_URL = `${API_BASE}/sync`;
 
 const STORAGE_KEYS = {
   STEPS_BY_DATE: 'afzyfit_steps_by_date',
@@ -61,6 +65,16 @@ interface UserProfile {
   dailyMoveGoalMin: number;
 }
 
+type StepTrackerSetup = {
+  dailyStepGoal: number;
+  initialSteps: number;
+  totalSteps?: number;
+  manualSteps?: number;
+  currentWeightKg: number;
+  heightCm: number;
+  gender: 'male' | 'female' | 'other';
+};
+
 const DEFAULT_PROFILE: UserProfile = {
   name: 'Afzal',
   gender: 'male',
@@ -83,8 +97,8 @@ function formatLocalDateISO(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function getRecentDatesISO(days: number, anchorISO?: string): string[] {
-  const anchor = anchorISO ? new Date(`${anchorISO}T12:00:00`) : new Date();
+function getRecentDatesISO(days: number): string[] {
+  const anchor = new Date();
   const list: string[] = [];
   for (let i = days - 1; i >= 0; i--) {
     const dt = new Date(anchor);
@@ -94,230 +108,301 @@ function getRecentDatesISO(days: number, anchorISO?: string): string[] {
   return list;
 }
 
-function classifyCadencePace(spm: number): StepPace {
-  if (spm >= 120) return 'fast';
-  if (spm > 0 && spm < 92) return 'slow';
-  return 'normal';
+async function stepTrackerRequest<T>(path: string, body: unknown, idToken?: string): Promise<T> {
+  const response = await fetch(`${API_BASE}/${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const result = (await response.json().catch(() => ({}))) as { error?: string } & T;
+  if (!response.ok) throw new Error(result.error || `Step service request failed (${response.status}).`);
+  return result;
+}
+
+async function requestStepPermissions(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  const permissions: string[] = [];
+  if (Number(Platform.Version) >= 29) permissions.push(PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION);
+  if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+    permissions.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  }
+  if (permissions.length === 0) return true;
+  const result = await PermissionsAndroid.requestMultiple(permissions as never[]);
+  return permissions.every((p) => result[p as keyof typeof result] === PermissionsAndroid.RESULTS.GRANTED);
 }
 
 export function StepTrackerScreen() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [pairCodeInput, setPairCodeInput] = useState('');
+  const [pairingBusy, setPairingBusy] = useState(false);
+
+  const [nativeStatus, setNativeStatus] = useState<NativeStepStatus | null>(null);
+  const [trackingBusy, setTrackingBusy] = useState(false);
+
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [stepsByDate, setStepsByDate] = useState<Record<string, DailyStepsRecord>>({});
   const [selectedDate, setSelectedDate] = useState(formatLocalDateISO());
 
-  // Live accelerometer state
-  const [isTracking, setIsTracking] = useState(false);
-  const [cadence, setCadence] = useState(0);
-  const [isWalking, setIsWalking] = useState(false);
-  const [dynamicMagnitude, setDynamicMagnitude] = useState(0);
-  const [sessionStartTime, setSessionStartTime] = useState<number | null>(null);
-  const [sessionSteps, setSessionSteps] = useState(0);
-
-  const detectorStateRef = useRef<StepDetectorState>(createStepDetectorState());
-  const prevDetectorStepsRef = useRef<number>(0);
-  const subscriptionRef = useRef<{ remove: () => void } | null>(null);
-  const lastStepTimeRef = useRef<number>(0);
-
-  // Manual entry (Steps + Pace only)
   const [message, setMessage] = useState<string | null>(null);
   const [manualStepsInput, setManualStepsInput] = useState('');
   const [manualPace, setManualPace] = useState<StepPace>('normal');
 
-  // Body profile calibration modal
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [draftWeight, setDraftWeight] = useState(String(DEFAULT_PROFILE.currentWeightKg));
   const [draftHeight, setDraftHeight] = useState(String(DEFAULT_PROFILE.heightCm));
   const [draftGoal, setDraftGoal] = useState(String(DEFAULT_PROFILE.dailyStepGoal));
   const [draftGender, setDraftGender] = useState<'male' | 'female'>(DEFAULT_PROFILE.gender);
 
-  useEffect(() => {
-    void loadData();
-    if (Platform.OS !== 'web') {
-      Accelerometer.setUpdateInterval(50);
-    }
-    return () => {
-      subscriptionRef.current?.remove();
-      subscriptionRef.current = null;
-    };
-  }, []);
+  const recentDates = useMemo(() => getRecentDatesISO(7), []);
+  const todayISO = formatLocalDateISO();
 
-  const loadData = async () => {
-    try {
-      const [stepsData, profileData] = await Promise.all([
-        AsyncStorage.getItem(STORAGE_KEYS.STEPS_BY_DATE),
-        AsyncStorage.getItem(STORAGE_KEYS.USER_PROFILE),
-      ]);
-      if (stepsData) setStepsByDate(JSON.parse(stepsData));
-      if (profileData) {
-        const parsed = { ...DEFAULT_PROFILE, ...JSON.parse(profileData) };
-        setProfile(parsed);
-        setDraftWeight(String(parsed.currentWeightKg));
-        setDraftHeight(String(parsed.heightCm));
-        setDraftGoal(String(parsed.dailyStepGoal));
-        setDraftGender(parsed.gender);
-      }
-    } catch (e) {
-      console.error('Failed to load step data:', e);
-    }
-  };
-
-  const saveStepsData = async (data: Record<string, DailyStepsRecord>) => {
+  const saveStepsLocal = useCallback(async (data: Record<string, DailyStepsRecord>) => {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.STEPS_BY_DATE, JSON.stringify(data));
-    } catch (e) {
-      console.error('Failed to save steps:', e);
+    } catch {
+      // ignore local cache write error
     }
-  };
+  }, []);
 
-  const saveProfile = async (next: UserProfile) => {
+  const saveProfileLocal = useCallback(async (next: UserProfile) => {
+    setProfile(next);
+    setDraftWeight(String(next.currentWeightKg));
+    setDraftHeight(String(next.heightCm));
+    setDraftGoal(String(next.dailyStepGoal));
+    setDraftGender(next.gender);
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(next));
-      setProfile(next);
-    } catch (e) {
-      console.error('Failed to save profile:', e);
+    } catch {
+      // ignore local cache write error
     }
-  };
+  }, []);
 
-  const handleAccelerometerData = useCallback(
-    ({ x, y, z }: { x: number; y: number; z: number }) => {
-      const timestampMs = Date.now();
-      const sample: AccelSample = { x, y, z, timestampMs, includesGravity: true };
-      const result = processAccelSample(detectorStateRef.current, sample, DEFAULT_PEDOMETER_CONFIG);
-      detectorStateRef.current = result.state;
-
-      setDynamicMagnitude(result.dynamicMagnitude);
-      setCadence(result.cadenceSpm);
-      setIsWalking(result.isWalking);
-
-      if (result.stepTriggered) {
-        const now = Date.now();
-        if (now - lastStepTimeRef.current > 280) {
-          lastStepTimeRef.current = now;
-          const delta = Math.max(1, result.state.stepsDetected - prevDetectorStepsRef.current);
-          prevDetectorStepsRef.current = result.state.stepsDetected;
-          setSessionSteps((prev) => prev + delta);
-          if (Platform.OS !== 'web') {
-            Vibration.vibrate(10);
-          }
+  // Load cached local data first
+  useEffect(() => {
+    const loadCache = async () => {
+      try {
+        const [stepsRaw, profileRaw] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_KEYS.STEPS_BY_DATE),
+          AsyncStorage.getItem(STORAGE_KEYS.USER_PROFILE),
+        ]);
+        if (stepsRaw) setStepsByDate(JSON.parse(stepsRaw));
+        if (profileRaw) {
+          const parsed = { ...DEFAULT_PROFILE, ...JSON.parse(profileRaw) };
+          await saveProfileLocal(parsed);
         }
+      } catch {
+        // ignore cache error
+      }
+    };
+    void loadCache();
+  }, [saveProfileLocal]);
+
+  // Listen to Firebase Auth state (persisted once paired)
+  useEffect(() => {
+    return onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+  }, []);
+
+  const refreshNativeStatus = useCallback(() => {
+    try {
+      setNativeStatus(StepTrackerNative.getStatus());
+    } catch {
+      // Web or unsupported environment
+    }
+  }, []);
+
+  // Pull Web profile + 7-day steps from Firestore + /setup so Mobile & Web stay 100% synced
+  const syncFromWeb = useCallback(
+    async (activeUser: User) => {
+      try {
+        const token = await activeUser.getIdToken();
+        const setup = await stepTrackerRequest<StepTrackerSetup>('setup', { date: todayISO }, token);
+
+        const nextProfile: UserProfile = {
+          ...profile,
+          currentWeightKg: Math.max(30, Number(setup.currentWeightKg) || 70),
+          heightCm: Math.max(80, Number(setup.heightCm) || 170),
+          gender: setup.gender === 'female' ? 'female' : 'male',
+          dailyStepGoal: Math.max(500, Number(setup.dailyStepGoal) || 10000),
+        };
+        await saveProfileLocal(nextProfile);
+
+        // Fetch last 7 days from Firestore so web manual + mobile steps match everywhere
+        const entries = await Promise.all(
+          recentDates.map(async (d) => {
+            try {
+              const snap = await getDoc(doc(db, 'users', activeUser.uid, 'steps', d));
+              if (!snap.exists()) return null;
+              const data = snap.data() as Partial<DailyStepsRecord>;
+              return {
+                date: d,
+                totalSteps: Math.max(0, Number(data.totalSteps) || 0),
+                mobileSteps: Math.max(0, Number(data.mobileSteps) || 0),
+                sessions: Array.isArray(data.sessions) ? (data.sessions as StepSession[]) : [],
+                trackerActive: Boolean(data.trackerActive),
+              } satisfies DailyStepsRecord;
+            } catch {
+              return null;
+            }
+          })
+        );
+
+        setStepsByDate((prev) => {
+          const merged = { ...prev };
+          for (const rec of entries) {
+            if (rec) merged[rec.date] = rec;
+          }
+          // Ensure today reflects setup's authoritative mobile/total steps
+          const curToday = merged[todayISO] || {
+            date: todayISO,
+            totalSteps: 0,
+            mobileSteps: 0,
+            sessions: [],
+          };
+          const mobileSteps = Math.max(curToday.mobileSteps, Number(setup.initialSteps) || 0);
+          const totalSteps = Math.max(curToday.totalSteps, Number(setup.totalSteps) || mobileSteps);
+          merged[todayISO] = { ...curToday, mobileSteps, totalSteps };
+          void saveStepsLocal(merged);
+          return merged;
+        });
+
+        return setup;
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : 'Could not sync with AfzyFit Web.');
+        return null;
       }
     },
-    []
+    [profile, recentDates, saveProfileLocal, saveStepsLocal, todayISO]
   );
 
-  const updateDailyRecord = (active: boolean) => {
-    const today = formatLocalDateISO();
-    setStepsByDate((prev) => {
-      const existing = prev[today] || { date: today, totalSteps: 0, mobileSteps: 0, sessions: [] };
-      const next = {
-        ...prev,
-        [today]: {
-          ...existing,
-          trackerActive: active,
-          lastDeviceSyncAt: active ? new Date().toISOString() : existing.lastDeviceSyncAt,
-        },
-      };
-      void saveStepsData(next);
-      return next;
-    });
-  };
+  // Start persistent background step tracking (Android foreground notification bar)
+  const startBackgroundTracking = useCallback(
+    async (activeUser: User) => {
+      setTrackingBusy(true);
+      setMessage(null);
+      try {
+        if (Platform.OS === 'web') {
+          setMessage('Synced with AfzyFit Web. Install the Android APK to run the persistent notification-bar pedometer.');
+          return;
+        }
+        const granted = await requestStepPermissions();
+        if (!granted) {
+          throw new Error('Allow Physical Activity & Notifications so the step counter stays active in the notification bar.');
+        }
 
-  const addSession = async (session: StepSession) => {
-    setStepsByDate((prev) => {
-      const dayRecord = prev[session.date] || {
-        date: session.date,
-        totalSteps: 0,
-        mobileSteps: 0,
-        sessions: [],
-      };
-      const next = {
-        ...prev,
-        [session.date]: {
-          ...dayRecord,
-          totalSteps: dayRecord.totalSteps + session.steps,
-          mobileSteps: dayRecord.mobileSteps + (session.source === 'mobile' ? session.steps : 0),
-          sessions: [session, ...dayRecord.sessions],
-          lastDeviceSyncAt: new Date().toISOString(),
-        },
-      };
-      void saveStepsData(next);
-      return next;
-    });
-  };
+        const setup = await syncFromWeb(activeUser);
+        const startFromSteps = Math.max(0, Number(setup?.initialSteps) || 0);
 
-  const deleteSession = async (date: string, sessionId: string) => {
-    setStepsByDate((prev) => {
-      const dayRecord = prev[date];
-      if (!dayRecord) return prev;
-      const target = dayRecord.sessions.find((s) => s.id === sessionId);
-      if (!target) return prev;
-      const next = {
-        ...prev,
-        [date]: {
-          ...dayRecord,
-          totalSteps: Math.max(0, dayRecord.totalSteps - target.steps),
-          mobileSteps: Math.max(0, dayRecord.mobileSteps - (target.source === 'mobile' ? target.steps : 0)),
-          sessions: dayRecord.sessions.filter((s) => s.id !== sessionId),
-        },
-      };
-      void saveStepsData(next);
-      return next;
-    });
-  };
+        const nextStatus = await StepTrackerNative.startTracking(
+          activeUser.uid,
+          activeUser.refreshToken,
+          appConfig.apiKey,
+          SYNC_URL,
+          todayISO,
+          startFromSteps
+        );
+        setNativeStatus(nextStatus);
+        if (!nextStatus.sensorAvailable) {
+          throw new Error('This device does not expose a hardware step sensor.');
+        }
+        setMessage(`Notification-bar tracking ON — continuing from ${startFromSteps.toLocaleString()} steps.`);
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : 'Could not start background tracking.');
+      } finally {
+        setTrackingBusy(false);
+      }
+    },
+    [syncFromWeb, todayISO]
+  );
 
-  const startTracking = async () => {
-    if (isTracking) return;
-    if (Platform.OS === 'web') {
-      setMessage('Live accelerometer sensor works on Android/iOS devices. Use Manual Entry below on web.');
+  const stopBackgroundTracking = useCallback(async () => {
+    if (!user) return;
+    setTrackingBusy(true);
+    try {
+      const currentMobileSteps = nativeStatus?.steps ?? stepsByDate[todayISO]?.mobileSteps ?? 0;
+      await stepTrackerRequest(
+        'sync',
+        {
+          date: nativeStatus?.date || todayISO,
+          steps: currentMobileSteps,
+          trackerActive: false,
+        },
+        await user.getIdToken()
+      );
+      await StepTrackerNative.stopTracking();
+      refreshNativeStatus();
+      setMessage('Background step tracking paused manually.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not stop tracking.');
+    } finally {
+      setTrackingBusy(false);
+    }
+  }, [nativeStatus, refreshNativeStatus, stepsByDate, todayISO, user]);
+
+  // Auto-resume / keep synced when paired & app returns to foreground
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+
+    const init = async () => {
+      await syncFromWeb(user);
+      if (Platform.OS !== 'web') {
+        try {
+          const st = StepTrackerNative.getStatus();
+          if (!cancelled) setNativeStatus(st);
+          // Pedometer / Step Go behavior: keep running unless user manually paused
+          if (!st.configured || (!st.tracking && !st.pausedByUser)) {
+            await startBackgroundTracking(user);
+          }
+        } catch {
+          refreshNativeStatus();
+        }
+      }
+    };
+
+    void init();
+    const poll = setInterval(() => {
+      refreshNativeStatus();
+    }, 10_000);
+
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refreshNativeStatus();
+        void syncFromWeb(user);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      sub.remove();
+    };
+  }, [user, refreshNativeStatus, startBackgroundTracking, syncFromWeb]);
+
+  const handlePairWithWeb = async () => {
+    const normalized = pairCodeInput.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+    if (normalized.length !== 16) {
+      setMessage('Enter the 16-character pairing code from AfzyFit Web (Steps → Pair phone app).');
       return;
     }
-    detectorStateRef.current = createStepDetectorState();
-    prevDetectorStepsRef.current = 0;
-    setSessionSteps(0);
-    setSessionStartTime(Date.now());
-    setIsTracking(true);
-    setMessage('Tracking active — keep phone in pocket and walk.');
-    subscriptionRef.current = Accelerometer.addListener(handleAccelerometerData);
-    updateDailyRecord(true);
-  };
-
-  const stopTracking = async () => {
-    if (!isTracking) return;
-    subscriptionRef.current?.remove();
-    subscriptionRef.current = null;
-    setIsTracking(false);
-
-    if (sessionSteps > 0 && sessionStartTime) {
-      const durationSeconds = Math.max(1, Math.round((Date.now() - sessionStartTime) / 1000));
-      const detectedPace = classifyCadencePace(cadence);
-      const metrics = calculateStepMetrics(
-        sessionSteps,
-        profile.currentWeightKg,
-        profile.heightCm,
-        profile.gender,
-        detectedPace
-      );
-      const today = formatLocalDateISO();
-      await addSession({
-        id: `mobile-${Date.now()}`,
-        date: today,
-        startedAt: new Date(sessionStartTime).toISOString(),
-        durationSeconds,
-        steps: sessionSteps,
-        distanceKm: metrics.distanceKm,
-        caloriesBurned: metrics.caloriesBurned,
-        pace: detectedPace,
-        source: 'mobile',
-      });
-      setSelectedDate(today);
-      setMessage(`Saved ${sessionSteps.toLocaleString()} steps (${metrics.distanceKm} km · ${metrics.caloriesBurned} kcal).`);
-    } else {
-      setMessage('Tracking stopped. No steps recorded.');
+    setPairingBusy(true);
+    setMessage(null);
+    try {
+      const result = await stepTrackerRequest<{ token: string }>('pair', { code: normalized });
+      await signInWithCustomToken(auth, result.token);
+      setPairCodeInput('');
+      setMessage('Paired with AfzyFit Web! Continuing from your existing steps.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Pairing code expired or invalid.');
+    } finally {
+      setPairingBusy(false);
     }
-
-    setSessionSteps(0);
-    setSessionStartTime(null);
-    updateDailyRecord(false);
   };
 
   const handleManualAdd = async () => {
@@ -336,7 +421,7 @@ export function StepTrackerScreen() {
       profile.gender,
       manualPace
     );
-    await addSession({
+    const newSession: StepSession = {
       id: `manual-${Date.now()}`,
       date: selectedDate,
       startedAt: new Date().toISOString(),
@@ -346,16 +431,42 @@ export function StepTrackerScreen() {
       caloriesBurned: metrics.caloriesBurned,
       pace: manualPace,
       source: 'manual',
+    };
+
+    // Optimistically update local state
+    setStepsByDate((prev) => {
+      const cur = prev[selectedDate] || { date: selectedDate, totalSteps: 0, mobileSteps: 0, sessions: [] };
+      const next = {
+        ...prev,
+        [selectedDate]: {
+          ...cur,
+          totalSteps: cur.totalSteps + steps,
+          sessions: [newSession, ...cur.sessions],
+        },
+      };
+      void saveStepsLocal(next);
+      return next;
     });
     setManualStepsInput('');
-    setMessage(`Added ${steps.toLocaleString()} ${manualPace}-pace steps (${metrics.caloriesBurned} kcal).`);
+
+    // Sync manual session to Web/Firestore when paired
+    if (user) {
+      try {
+        await stepTrackerRequest('manual-session', { session: newSession }, await user.getIdToken());
+        setMessage(`Added ${steps.toLocaleString()} ${manualPace}-pace steps & synced to Web.`);
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : 'Saved locally, but Web sync failed.');
+      }
+    } else {
+      setMessage(`Added ${steps.toLocaleString()} ${manualPace}-pace steps locally.`);
+    }
   };
 
   const handleSaveProfileModal = async () => {
     const w = Math.max(30, Math.min(300, Number(draftWeight) || profile.currentWeightKg));
     const h = Math.max(100, Math.min(240, Number(draftHeight) || profile.heightCm));
     const g = Math.max(1000, Math.min(50000, Math.round(Number(draftGoal) || profile.dailyStepGoal)));
-    await saveProfile({
+    await saveProfileLocal({
       ...profile,
       currentWeightKg: w,
       heightCm: h,
@@ -366,7 +477,6 @@ export function StepTrackerScreen() {
     setMessage(`Updated body metrics: ${w} kg · ${h} cm · ${g.toLocaleString()} step goal.`);
   };
 
-  const todayISO = formatLocalDateISO();
   const isToday = selectedDate === todayISO;
   const dayRecord = stepsByDate[selectedDate] || {
     date: selectedDate,
@@ -374,20 +484,23 @@ export function StepTrackerScreen() {
     mobileSteps: 0,
     sessions: [],
   };
-  const liveExtraSteps = isToday && isTracking ? sessionSteps : 0;
-  const totalSteps = dayRecord.totalSteps + liveExtraSteps;
+
+  // Combine native foreground steps (when today) with Web manual steps so it continues seamlessly
+  const sessionStepsSum = dayRecord.sessions.reduce((sum, s) => sum + s.steps, 0);
+  const activeMobileSteps =
+    isToday && nativeStatus && nativeStatus.date === todayISO
+      ? Math.max(dayRecord.mobileSteps, nativeStatus.steps)
+      : dayRecord.mobileSteps;
+  const totalSteps = Math.max(dayRecord.totalSteps, sessionStepsSum + activeMobileSteps);
   const goalPercent = Math.min(100, Math.round((totalSteps / Math.max(1, profile.dailyStepGoal)) * 100));
 
-  // Aggregate metrics using each session's pace + user's body weight/height
   const dayMetrics = useMemo(() => {
-    const sessionStepsSum = dayRecord.sessions.reduce((s, x) => s + x.steps, 0);
-    const nonSessionSteps = Math.max(0, dayRecord.totalSteps - sessionStepsSum) + liveExtraSteps;
-    const base = calculateStepMetrics(
-      nonSessionSteps,
+    const mobileMetrics = calculateStepMetrics(
+      activeMobileSteps,
       profile.currentWeightKg,
       profile.heightCm,
       profile.gender,
-      isTracking ? classifyCadencePace(cadence) : 'normal'
+      'normal'
     );
     return dayRecord.sessions.reduce(
       (acc, s) => {
@@ -405,27 +518,32 @@ export function StepTrackerScreen() {
         };
       },
       {
-        distanceKm: base.distanceKm,
-        caloriesBurned: base.caloriesBurned,
-        moveMinutes: base.moveMinutes,
+        distanceKm: mobileMetrics.distanceKm,
+        caloriesBurned: mobileMetrics.caloriesBurned,
+        moveMinutes: mobileMetrics.moveMinutes,
       }
     );
-  }, [dayRecord, liveExtraSteps, profile, isTracking, cadence]);
+  }, [activeMobileSteps, dayRecord.sessions, profile]);
 
   const moveGoalPercent = Math.min(
     100,
     Math.round((dayMetrics.moveMinutes / Math.max(1, profile.dailyMoveGoalMin)) * 100)
   );
 
-  // Weekly Google-Fit stats & 7-day chart
-  const recentDates = useMemo(() => getRecentDatesISO(7), []);
   const weeklyStats = useMemo(() => {
-    const bars = recentDates.map((d) => ({
-      date: d,
-      shortLabel: new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 1),
-      dayNum: d.slice(8),
-      steps: (stepsByDate[d]?.totalSteps ?? 0) + (d === todayISO && isTracking ? sessionSteps : 0),
-    }));
+    const bars = recentDates.map((d) => {
+      const rec = stepsByDate[d];
+      const steps =
+        d === todayISO
+          ? totalSteps
+          : rec?.totalSteps ?? 0;
+      return {
+        date: d,
+        shortLabel: new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 1),
+        dayNum: d.slice(8),
+        steps,
+      };
+    });
     const weeklyTotal = bars.reduce((s, b) => s + b.steps, 0);
     const dailyAvg = Math.round(weeklyTotal / 7);
     const allCounts = Object.values(stepsByDate).map((r) => r.totalSteps);
@@ -437,7 +555,7 @@ export function StepTrackerScreen() {
       else if (i < bars.length - 1) break;
     }
     return { bars, weeklyTotal, dailyAvg, personalBest, streak };
-  }, [recentDates, stepsByDate, todayISO, isTracking, sessionSteps, totalSteps, profile.dailyStepGoal]);
+  }, [recentDates, stepsByDate, todayISO, totalSteps, profile.dailyStepGoal]);
 
   const parsedManualSteps = Math.round(Number(manualStepsInput));
   const manualPreview =
@@ -451,11 +569,20 @@ export function StepTrackerScreen() {
         )
       : null;
 
+  const isTrackingOn = Boolean(nativeStatus?.tracking);
   const outerR = 84;
   const outerC = 2 * Math.PI * outerR;
   const innerR = 66;
   const innerC = 2 * Math.PI * innerR;
   const maxChartSteps = Math.max(profile.dailyStepGoal, ...weeklyStats.bars.map((b) => b.steps), 1000);
+
+  if (!authReady) {
+    return (
+      <SafeAreaView style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator color="#EF4444" size="large" />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -463,7 +590,7 @@ export function StepTrackerScreen() {
         {/* Top Bar */}
         <View style={styles.topBar}>
           <View>
-            <Text style={styles.brandLabel}>AFZYFIT · GOOGLE FIT ENGINE</Text>
+            <Text style={styles.brandLabel}>AFZYFIT · STEP GO ENGINE</Text>
             <Text style={styles.title}>Steps &amp; Activity</Text>
           </View>
           <TouchableOpacity
@@ -476,6 +603,56 @@ export function StepTrackerScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Web Pairing & Sync Banner */}
+        {!user ? (
+          <View style={styles.pairCard}>
+            <Text style={styles.cardTitle}>Pair with AfzyFit Web</Text>
+            <Text style={styles.cardSub}>
+              On AfzyFit Web, open Steps → Pair phone app and enter the 16-character code once. Your steps will continue from your existing Web count and stay in your notification bar.
+            </Text>
+            <View style={styles.manualRow}>
+              <TextInput
+                style={styles.input}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={19}
+                placeholder="ABCD EFGH 1234 5678"
+                placeholderTextColor="#71717A"
+                value={pairCodeInput}
+                onChangeText={setPairCodeInput}
+              />
+              <TouchableOpacity
+                style={styles.addBtn}
+                disabled={pairingBusy}
+                onPress={() => void handlePairWithWeb()}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.addBtnText}>{pairingBusy ? '...' : 'Pair'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.syncBanner}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.syncTitle}>Connected to AfzyFit Web</Text>
+              <Text style={styles.syncSub}>
+                {isTrackingOn
+                  ? 'Notification-bar pedometer active · Auto-syncing'
+                  : Platform.OS === 'web'
+                  ? 'Synced with Web profile & Firestore'
+                  : 'Tracking paused manually'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.syncRefreshBtn}
+              onPress={() => void syncFromWeb(user)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.syncRefreshText}>Sync</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* 7-Day Date Strip */}
         <View style={styles.dateStrip}>
@@ -501,17 +678,16 @@ export function StepTrackerScreen() {
         <View style={styles.heroCard}>
           <View style={styles.heroHeaderRow}>
             <Text style={styles.heroDateText}>{isToday ? `Today · ${selectedDate}` : selectedDate}</Text>
-            <View style={[styles.statusBadge, isTracking ? styles.statusActive : styles.statusIdle]}>
-              <View style={[styles.statusDot, { backgroundColor: isTracking ? '#4ADE80' : '#A1A1AA' }]} />
+            <View style={[styles.statusBadge, isTrackingOn ? styles.statusActive : styles.statusIdle]}>
+              <View style={[styles.statusDot, { backgroundColor: isTrackingOn ? '#4ADE80' : '#A1A1AA' }]} />
               <Text style={styles.statusText}>
-                {isTracking ? `Live · ${cadence} spm` : 'Sensor Ready'}
+                {isTrackingOn ? 'Notification Bar ON' : 'Paused'}
               </Text>
             </View>
           </View>
 
           <View style={styles.ringWrapper}>
             <Svg width={200} height={200}>
-              {/* Outer Ring: Steps */}
               <Circle cx={100} cy={100} r={outerR} fill="none" stroke="#27272A" strokeWidth={12} />
               <Circle
                 cx={100}
@@ -525,7 +701,6 @@ export function StepTrackerScreen() {
                 strokeDashoffset={outerC * (1 - goalPercent / 100)}
                 transform="rotate(-90 100 100)"
               />
-              {/* Inner Ring: Move Minutes */}
               <Circle cx={100} cy={100} r={innerR} fill="none" stroke="#1F2937" strokeWidth={9} />
               <Circle
                 cx={100}
@@ -551,22 +726,21 @@ export function StepTrackerScreen() {
             </Svg>
           </View>
 
-          {/* Ring Legend + Google Fit 4-Metric Grid */}
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
-              <Text style={styles.legendText}>Steps ({totalSteps.toLocaleString()})</Text>
+              <Text style={styles.legendText}>Phone: {activeMobileSteps.toLocaleString()}</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-              <Text style={styles.legendText}>Move Min ({dayMetrics.moveMinutes}/{profile.dailyMoveGoalMin}m)</Text>
+              <Text style={styles.legendText}>Move Min: {dayMetrics.moveMinutes}/{profile.dailyMoveGoalMin}m</Text>
             </View>
           </View>
 
           <View style={styles.metricsGrid}>
             <MetricTile label="Distance" value={`${dayMetrics.distanceKm} km`} accent="#F4F4F5" />
             <MetricTile label="Step Burn" value={`${dayMetrics.caloriesBurned} kcal`} accent="#FCA5A5" />
-            <MetricTile label="Move Min" value={`${dayMetrics.moveMinutes} min`} accent="#6EE7B7" />
+            <MetricTile label="Manual Steps" value={sessionStepsSum.toLocaleString()} accent="#6EE7B7" />
             <MetricTile
               label="Remaining"
               value={`${Math.max(0, profile.dailyStepGoal - totalSteps).toLocaleString()}`}
@@ -575,61 +749,50 @@ export function StepTrackerScreen() {
           </View>
         </View>
 
-        {/* Live Pocket Sensor Card */}
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>Live Step Sensor</Text>
+        {/* Persistent Notification-Bar Background Tracking Switch */}
+        {user && (
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Always-On Pedometer</Text>
+              <Text style={styles.cardSub}>{isTrackingOn ? 'Running in notification bar' : 'Off'}</Text>
+            </View>
             <Text style={styles.cardSub}>
-              {isTracking ? (isWalking ? 'Walking detected' : 'Waiting for stride...') : '20Hz Accelerometer'}
+              Once turned ON, your phone counts steps continuously in the notification bar (even when the screen is off) and continues from {activeMobileSteps.toLocaleString()} steps until you switch it OFF manually.
             </Text>
+
+            {!isTrackingOn ? (
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                disabled={trackingBusy}
+                onPress={() => void startBackgroundTracking(user)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {trackingBusy ? 'Starting…' : 'Turn ON Notification-Bar Tracking'}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.stopBtn}
+                disabled={trackingBusy}
+                onPress={() => void stopBackgroundTracking()}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.stopBtnText}>
+                  {trackingBusy ? 'Stopping…' : 'Turn OFF Tracking Manually'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {message && <Text style={styles.statusMessage}>{message}</Text>}
           </View>
+        )}
 
-          {isTracking && (
-            <View style={styles.liveStatsBox}>
-              <View style={styles.liveStat}>
-                <Text style={styles.liveStatLabel}>Session Steps</Text>
-                <Text style={styles.liveStatVal}>{sessionSteps.toLocaleString()}</Text>
-              </View>
-              <View style={styles.liveStat}>
-                <Text style={styles.liveStatLabel}>Cadence</Text>
-                <Text style={styles.liveStatVal}>{cadence} spm</Text>
-              </View>
-              <View style={styles.liveStat}>
-                <Text style={styles.liveStatLabel}>Pace</Text>
-                <Text style={styles.liveStatVal}>{classifyCadencePace(cadence).toUpperCase()}</Text>
-              </View>
-            </View>
-          )}
-
-          {isTracking && (
-            <View style={styles.motionBarBg}>
-              <View
-                style={[
-                  styles.motionBarFill,
-                  { width: `${Math.min(100, Math.round((dynamicMagnitude / 6) * 100))}%` },
-                ]}
-              />
-            </View>
-          )}
-
-          {!isTracking ? (
-            <TouchableOpacity style={styles.primaryBtn} onPress={startTracking} activeOpacity={0.85}>
-              <Text style={styles.primaryBtnText}>Start Pocket Tracking</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity style={styles.stopBtn} onPress={stopTracking} activeOpacity={0.85}>
-              <Text style={styles.stopBtnText}>Stop &amp; Save Session</Text>
-            </TouchableOpacity>
-          )}
-
-          {message && <Text style={styles.statusMessage}>{message}</Text>}
-        </View>
-
-        {/* Manual Entry (Steps + Pace ONLY — no Minutes input) */}
+        {/* Manual Step Entry (Steps + Pace ONLY, synced to Web) */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Quick Manual Step Entry</Text>
           <Text style={styles.cardSub}>
-            Enter steps &amp; pace — distance, calories &amp; time auto-calculate for {profile.currentWeightKg} kg · {profile.heightCm} cm.
+            Enter steps &amp; pace — calories &amp; distance calculate from {profile.currentWeightKg} kg · {profile.heightCm} cm and sync to Web.
           </Text>
 
           <View style={styles.manualRow}>
@@ -642,7 +805,7 @@ export function StepTrackerScreen() {
               keyboardType="numeric"
               maxLength={6}
             />
-            <TouchableOpacity style={styles.addBtn} onPress={handleManualAdd} activeOpacity={0.85}>
+            <TouchableOpacity style={styles.addBtn} onPress={() => void handleManualAdd()} activeOpacity={0.85}>
               <Text style={styles.addBtnText}>Add</Text>
             </TouchableOpacity>
           </View>
@@ -682,7 +845,6 @@ export function StepTrackerScreen() {
 
           <View style={styles.chartWrap}>
             <Svg width="100%" height={150} viewBox="0 0 320 150">
-              {/* Goal dashed line */}
               {(() => {
                 const goalY = 120 - Math.round((profile.dailyStepGoal / maxChartSteps) * 100);
                 return (
@@ -730,51 +892,38 @@ export function StepTrackerScreen() {
           </View>
         </View>
 
-        {/* Sessions History */}
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>Sessions · {selectedDate}</Text>
-            <Text style={styles.cardSub}>{dayRecord.sessions.length} entries</Text>
-          </View>
-
-          {dayRecord.sessions.length === 0 ? (
-            <Text style={styles.emptyText}>No sessions recorded for {selectedDate} yet.</Text>
-          ) : (
+        {/* Manual Sessions List */}
+        {dayRecord.sessions.length > 0 && (
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Manual Sessions · {selectedDate}</Text>
+              <Text style={styles.cardSub}>{dayRecord.sessions.length} entries</Text>
+            </View>
             <View style={styles.sessionsList}>
               {dayRecord.sessions.map((s) => (
                 <View key={s.id} style={styles.sessionRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.sessionSteps}>
                       {s.steps.toLocaleString()} steps{' '}
-                      <Text style={styles.sessionBadge}>
-                        {s.source === 'mobile' ? 'SENSOR' : 'MANUAL'}
-                        {s.pace ? ` · ${s.pace.toUpperCase()}` : ''}
-                      </Text>
+                      <Text style={styles.sessionBadge}>{s.pace ? s.pace.toUpperCase() : 'MANUAL'}</Text>
                     </Text>
                     <Text style={styles.sessionMeta}>
                       {s.distanceKm} km · {s.caloriesBurned} kcal · ~{Math.max(1, Math.round(s.durationSeconds / 60))} min
                     </Text>
                   </View>
-                  <TouchableOpacity
-                    style={styles.deleteBtn}
-                    onPress={() => void deleteSession(selectedDate, s.id)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.deleteBtnText}>Delete</Text>
-                  </TouchableOpacity>
                 </View>
               ))}
             </View>
-          )}
-        </View>
+          </View>
+        )}
       </ScrollView>
 
-      {/* Body Metrics Calibration Modal */}
+      {/* Body Metrics Modal */}
       <Modal visible={showProfileModal} transparent animationType="fade" onRequestClose={() => setShowProfileModal(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Body Metrics &amp; Step Goal</Text>
-            <Text style={styles.modalSub}>Calibrates stride length, distance, and calorie burn.</Text>
+            <Text style={styles.modalSub}>Auto-syncs with AfzyFit Web when paired.</Text>
 
             <Text style={styles.fieldLabel}>Weight (kg)</Text>
             <TextInput style={styles.modalInput} value={draftWeight} onChangeText={setDraftWeight} keyboardType="numeric" />
@@ -839,6 +988,30 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   profilePillText: { color: '#E4E4E7', fontSize: 12, fontWeight: '600' },
+
+  pairCard: {
+    backgroundColor: '#18181E',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    padding: 16,
+    gap: 10,
+  },
+  syncBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#052E16',
+    borderColor: '#166534',
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  syncTitle: { color: '#4ADE80', fontSize: 12, fontWeight: '700' },
+  syncSub: { color: '#D1FAE5', fontSize: 11, marginTop: 2 },
+  syncRefreshBtn: { backgroundColor: '#166534', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
+  syncRefreshText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
 
   dateStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
   dateChip: {
@@ -912,13 +1085,6 @@ const styles = StyleSheet.create({
   cardTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   cardSub: { color: '#A1A1AA', fontSize: 12, lineHeight: 17 },
 
-  liveStatsBox: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: '#18181E', borderRadius: 14, padding: 12 },
-  liveStat: { alignItems: 'center', flex: 1 },
-  liveStatLabel: { color: '#A1A1AA', fontSize: 10 },
-  liveStatVal: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 2 },
-  motionBarBg: { height: 6, borderRadius: 3, backgroundColor: '#27272A', overflow: 'hidden' },
-  motionBarFill: { height: '100%', backgroundColor: '#10B981' },
-
   primaryBtn: { backgroundColor: '#DC2626', borderRadius: 14, paddingVertical: 13, alignItems: 'center' },
   primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   stopBtn: { backgroundColor: '#27272A', borderRadius: 14, paddingVertical: 13, alignItems: 'center', borderWidth: 1, borderColor: '#EF4444' },
@@ -958,7 +1124,6 @@ const styles = StyleSheet.create({
   previewText: { color: '#6EE7B7', fontSize: 12, fontWeight: '600', textAlign: 'center' },
 
   chartWrap: { alignItems: 'center', justifyContent: 'center', paddingTop: 4 },
-  emptyText: { color: '#71717A', fontSize: 13, textAlign: 'center', paddingVertical: 14 },
   sessionsList: { gap: 8 },
   sessionRow: {
     flexDirection: 'row',
@@ -972,8 +1137,6 @@ const styles = StyleSheet.create({
   sessionSteps: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   sessionBadge: { color: '#EF4444', fontSize: 10, fontWeight: '700' },
   sessionMeta: { color: '#A1A1AA', fontSize: 12, marginTop: 2 },
-  deleteBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#27272A' },
-  deleteBtnText: { color: '#FCA5A5', fontSize: 11, fontWeight: '600' },
 
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
   modalCard: { backgroundColor: '#121216', borderRadius: 22, borderWidth: 1, borderColor: '#27272A', padding: 18, gap: 10 },
