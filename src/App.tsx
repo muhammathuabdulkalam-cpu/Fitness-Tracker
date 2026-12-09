@@ -418,6 +418,7 @@ export default function App() {
                   onAddSession={store.addStepsSession}
                   onDeleteSession={store.deleteStepsSession}
                   onCreatePairCode={store.createStepTrackerPairing}
+                  isVisible={activeTab === 'steps'}
                 />
               </div>
             )}

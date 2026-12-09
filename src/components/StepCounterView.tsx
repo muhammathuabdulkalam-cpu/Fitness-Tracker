@@ -27,6 +27,7 @@ interface StepCounterViewProps {
   onAddSession: (date: string, session: StepSession) => Promise<void>;
   onDeleteSession: (date: string, sessionId: string) => Promise<void>;
   onCreatePairCode: () => Promise<{ code: string; expiresAtMs: number }>;
+  isVisible?: boolean;
 }
 
 const STEP_TRACKER_DOWNLOAD_URL =
@@ -49,6 +50,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
   onAddSession,
   onDeleteSession,
   onCreatePairCode,
+  isVisible = true,
 }) => {
   const [manualStepsInput, setManualStepsInput] = useState('');
   const [manualPace, setManualPace] = useState<StepPace>('normal');
@@ -314,17 +316,19 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
         <section className="lg:col-span-6 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6">
           <h3 className="text-base font-semibold text-white">7-Day Step Consistency</h3>
           <p className="text-xs text-zinc-400 mt-0.5">Goal: {profile.dailyStepGoal.toLocaleString()} steps/day</p>
-          <div className="h-52 w-full mt-4">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={weeklyStepChart} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#27272A" vertical={false} />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ backgroundColor: '#18181E', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', color: '#F4F4F5', fontSize: 12 }} />
-                <ReferenceLine y={profile.dailyStepGoal} stroke="#FAFAFA" strokeDasharray="4 4" />
-                <Bar dataKey="steps" name="Steps" fill="#EF4444" radius={[6, 6, 0, 0]} maxBarSize={28} isAnimationActive={false} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="h-52 w-full min-w-0 mt-4">
+            {isVisible && (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={208}>
+                <BarChart data={weeklyStepChart} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#27272A" vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#A1A1AA' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#18181E', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', color: '#F4F4F5', fontSize: 12 }} />
+                  <ReferenceLine y={profile.dailyStepGoal} stroke="#FAFAFA" strokeDasharray="4 4" />
+                  <Bar dataKey="steps" name="Steps" fill="#EF4444" radius={[6, 6, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </section>
 
