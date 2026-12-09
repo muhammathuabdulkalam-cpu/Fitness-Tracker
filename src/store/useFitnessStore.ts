@@ -174,6 +174,7 @@ export function useFitnessStore() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [dataReady, setDataReady] = useState(false);
+  const [firestoreLoaded, setFirestoreLoaded] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
@@ -245,19 +246,27 @@ export function useFitnessStore() {
       const cachedRaw = window.localStorage.getItem(cacheKey);
       if (cachedRaw) {
         const cached = JSON.parse(cachedRaw) as Partial<ReturnType<typeof buildEmptyState>>;
-        if (cached.profile) setProfile(sanitizeProfilePayload(cached.profile));
-        if (cached.stepsByDate) setStepsByDate(cached.stepsByDate);
-        if (Array.isArray(cached.foodLogs)) setFoodLogs(cached.foodLogs);
-        if (Array.isArray(cached.customFoods)) setCustomFoods(cached.customFoods);
-        if (Array.isArray(cached.customExercises)) setCustomExercises(cached.customExercises);
-        if (Array.isArray(cached.routines)) setUserRoutines(cached.routines);
-        if (cached.workoutsByDate) setWorkoutsByDate(cached.workoutsByDate);
-        if (Array.isArray(cached.weightEntries)) setWeightEntries(cached.weightEntries);
-        if (Array.isArray(cached.cultAnalyses)) setCultAnalyses(cached.cultAnalyses);
-        if (cached.dailySummaries) setDailySummaries(cached.dailySummaries);
-        if (Array.isArray(cached.transformationPhotos)) setTransformationPhotos(cached.transformationPhotos);
-        hasLocalCache = true;
-        setDataReady(true);
+        const looksEmptyDefault =
+          cached.profile?.name === 'Athlete' &&
+          (!cached.weightEntries || cached.weightEntries.length === 0) &&
+          (!cached.foodLogs || cached.foodLogs.length === 0);
+        if (!looksEmptyDefault) {
+          if (cached.profile) setProfile(sanitizeProfilePayload(cached.profile));
+          if (cached.stepsByDate) setStepsByDate(cached.stepsByDate);
+          if (Array.isArray(cached.foodLogs)) setFoodLogs(cached.foodLogs);
+          if (Array.isArray(cached.customFoods)) setCustomFoods(cached.customFoods);
+          if (Array.isArray(cached.customExercises)) setCustomExercises(cached.customExercises);
+          if (Array.isArray(cached.routines)) setUserRoutines(cached.routines);
+          if (cached.workoutsByDate) setWorkoutsByDate(cached.workoutsByDate);
+          if (Array.isArray(cached.weightEntries)) setWeightEntries(cached.weightEntries);
+          if (Array.isArray(cached.cultAnalyses)) setCultAnalyses(cached.cultAnalyses);
+          if (cached.dailySummaries) setDailySummaries(cached.dailySummaries);
+          if (Array.isArray(cached.transformationPhotos)) setTransformationPhotos(cached.transformationPhotos);
+          hasLocalCache = true;
+          setDataReady(true);
+        } else {
+          window.localStorage.removeItem(cacheKey);
+        }
       }
     } catch {
       // Ignore invalid local cache
@@ -282,6 +291,7 @@ export function useFitnessStore() {
             })
           );
         }
+        setFirestoreLoaded(true);
       } catch (err) {
         if (!cancelled) {
           if (isQuotaError(err) && hasLocalCache) {
@@ -1261,15 +1271,15 @@ export function useFitnessStore() {
     [customExercises]
   );
 
-  // Persist local cache so quota limits or offline reloads never blank out the workspace
+  // Persist local cache only after real Firestore data has loaded
   useEffect(() => {
-    if (!user || !dataReady) return;
+    if (!user || !dataReady || !firestoreLoaded) return;
     try {
       window.localStorage.setItem(`afzyfit_cache_${user.uid}`, JSON.stringify(state));
     } catch {
       // Ignore storage quota errors
     }
-  }, [user, dataReady, state]);
+  }, [user, dataReady, firestoreLoaded, state]);
 
   return {
     user,
