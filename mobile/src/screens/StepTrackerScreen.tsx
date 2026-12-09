@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,11 +10,11 @@ import {
   Platform,
   Vibration,
   TextInput,
+  Modal,
 } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Svg, { Circle, Path, Rect, Line, Text as SvgText } from 'react-native-svg';
-import { useColorScheme } from 'react-native';
+import Svg, { Circle, Rect, Line, Text as SvgText } from 'react-native-svg';
 
 import {
   createStepDetectorState,
@@ -22,13 +22,13 @@ import {
   calculateStepMetrics,
   type StepDetectorState,
   type AccelSample,
+  type StepPace,
   DEFAULT_PEDOMETER_CONFIG,
 } from '../utils/pedometer';
 
 const STORAGE_KEYS = {
   STEPS_BY_DATE: 'afzyfit_steps_by_date',
   USER_PROFILE: 'afzyfit_user_profile',
-  TRACKING_STATE: 'afzyfit_tracking_state',
 };
 
 interface DailyStepsRecord {
@@ -48,77 +48,97 @@ interface StepSession {
   steps: number;
   distanceKm: number;
   caloriesBurned: number;
+  pace?: StepPace;
   source: 'mobile' | 'manual';
 }
 
 interface UserProfile {
   name: string;
-  age: number;
   gender: 'male' | 'female';
   heightCm: number;
   currentWeightKg: number;
-  goalWeightKg: number;
   dailyStepGoal: number;
-  activityLevel: string;
+  dailyMoveGoalMin: number;
 }
 
 const DEFAULT_PROFILE: UserProfile = {
-  name: 'User',
-  age: 25,
+  name: 'Afzal',
   gender: 'male',
-  heightCm: 175,
-  currentWeightKg: 70,
-  goalWeightKg: 65,
+  heightCm: 178,
+  currentWeightKg: 91,
   dailyStepGoal: 10000,
-  activityLevel: 'moderate',
+  dailyMoveGoalMin: 30,
 };
 
-function getLocalDate(): string {
-  const now = new Date();
-  return now.toISOString().slice(0, 10);
+const PACE_OPTIONS: Array<{ id: StepPace; label: string; spm: string }> = [
+  { id: 'slow', label: 'Slow', spm: '~80 spm' },
+  { id: 'normal', label: 'Normal', spm: '~105 spm' },
+  { id: 'fast', label: 'Fast', spm: '~130 spm' },
+];
+
+function formatLocalDateISO(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-function getLocalDateString(date: Date = new Date()): string {
-  return date.toISOString().slice(0, 10);
+function getRecentDatesISO(days: number, anchorISO?: string): string[] {
+  const anchor = anchorISO ? new Date(`${anchorISO}T12:00:00`) : new Date();
+  const list: string[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const dt = new Date(anchor);
+    dt.setDate(anchor.getDate() - i);
+    list.push(formatLocalDateISO(dt));
+  }
+  return list;
+}
+
+function classifyCadencePace(spm: number): StepPace {
+  if (spm >= 120) return 'fast';
+  if (spm > 0 && spm < 92) return 'slow';
+  return 'normal';
 }
 
 export function StepTrackerScreen() {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
-  
-  // Profile state
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
-  
-  // Steps data
   const [stepsByDate, setStepsByDate] = useState<Record<string, DailyStepsRecord>>({});
-  const [selectedDate, setSelectedDate] = useState(getLocalDate());
-  
-  // Tracking state
+  const [selectedDate, setSelectedDate] = useState(formatLocalDateISO());
+
+  // Live accelerometer state
   const [isTracking, setIsTracking] = useState(false);
-  const [stepsDetected, setStepsDetected] = useState(0);
   const [cadence, setCadence] = useState(0);
   const [isWalking, setIsWalking] = useState(false);
   const [dynamicMagnitude, setDynamicMagnitude] = useState(0);
-  
-  // Session state
   const [sessionStartTime, setSessionStartTime] = useState<number | null>(null);
   const [sessionSteps, setSessionSteps] = useState(0);
-  
-  // Detector state
-  const detectorStateRef = useRef<StepDetectorState>(createStepDetectorState());
-  const subscriptionRef = useRef<any>(null);
-  const lastStepTimeRef = useRef<number>(0);
-  
-  // UI state
-  const [message, setMessage] = useState<string | null>(null);
-  const [showManualEntry, setShowManualEntry] = useState(false);
-  const [manualStepsInput, setManualStepsInput] = useState('');
-  const [manualMinutesInput, setManualMinutesInput] = useState('20');
 
-  // Load data on mount
+  const detectorStateRef = useRef<StepDetectorState>(createStepDetectorState());
+  const prevDetectorStepsRef = useRef<number>(0);
+  const subscriptionRef = useRef<{ remove: () => void } | null>(null);
+  const lastStepTimeRef = useRef<number>(0);
+
+  // Manual entry (Steps + Pace only)
+  const [message, setMessage] = useState<string | null>(null);
+  const [manualStepsInput, setManualStepsInput] = useState('');
+  const [manualPace, setManualPace] = useState<StepPace>('normal');
+
+  // Body profile calibration modal
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [draftWeight, setDraftWeight] = useState(String(DEFAULT_PROFILE.currentWeightKg));
+  const [draftHeight, setDraftHeight] = useState(String(DEFAULT_PROFILE.heightCm));
+  const [draftGoal, setDraftGoal] = useState(String(DEFAULT_PROFILE.dailyStepGoal));
+  const [draftGender, setDraftGender] = useState<'male' | 'female'>(DEFAULT_PROFILE.gender);
+
   useEffect(() => {
-    loadData();
-    Accelerometer.setUpdateInterval(50); // 20Hz
+    void loadData();
+    if (Platform.OS !== 'web') {
+      Accelerometer.setUpdateInterval(50);
+    }
+    return () => {
+      subscriptionRef.current?.remove();
+      subscriptionRef.current = null;
+    };
   }, []);
 
   const loadData = async () => {
@@ -127,15 +147,17 @@ export function StepTrackerScreen() {
         AsyncStorage.getItem(STORAGE_KEYS.STEPS_BY_DATE),
         AsyncStorage.getItem(STORAGE_KEYS.USER_PROFILE),
       ]);
-      
-      if (stepsData) {
-        setStepsByDate(JSON.parse(stepsData));
-      }
+      if (stepsData) setStepsByDate(JSON.parse(stepsData));
       if (profileData) {
-        setProfile(JSON.parse(profileData));
+        const parsed = { ...DEFAULT_PROFILE, ...JSON.parse(profileData) };
+        setProfile(parsed);
+        setDraftWeight(String(parsed.currentWeightKg));
+        setDraftHeight(String(parsed.heightCm));
+        setDraftGoal(String(parsed.dailyStepGoal));
+        setDraftGender(parsed.gender);
       }
     } catch (e) {
-      console.error('Failed to load data:', e);
+      console.error('Failed to load step data:', e);
     }
   };
 
@@ -147,619 +169,842 @@ export function StepTrackerScreen() {
     }
   };
 
-  const saveProfile = async (p: UserProfile) => {
+  const saveProfile = async (next: UserProfile) => {
     try {
-      await AsyncStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(p));
-      setProfile(p);
+      await AsyncStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(next));
+      setProfile(next);
     } catch (e) {
       console.error('Failed to save profile:', e);
     }
   };
 
-  // Step detection handler
-  const handleAccelerometerData = useCallback(({ x, y, z }: { x: number; y: number; z: number }) => {
-    const timestampMs = Date.now();
-    const sample: AccelSample = { x, y, z, timestampMs, includesGravity: true };
-    
-    const result = processAccelSample(detectorStateRef.current, sample, DEFAULT_PEDOMETER_CONFIG);
-    detectorStateRef.current = result.state;
-    
-    setDynamicMagnitude(result.dynamicMagnitude);
-    setCadence(result.cadenceSpm);
-    setIsWalking(result.isWalking);
-    
-    if (result.stepTriggered) {
-      const now = Date.now();
-      // Debounce: ignore steps too close together (< 300ms)
-      if (now - lastStepTimeRef.current > 300) {
-        lastStepTimeRef.current = now;
-        const newSteps = detectorStateRef.current.stepsDetected;
-        setStepsDetected(newSteps);
-        setSessionSteps(prev => prev + (result.state.stepsDetected - stepsDetected));
-        
-        // Haptic feedback on step
-        if (Platform.OS !== 'web') {
-          Vibration.vibrate(10);
+  const handleAccelerometerData = useCallback(
+    ({ x, y, z }: { x: number; y: number; z: number }) => {
+      const timestampMs = Date.now();
+      const sample: AccelSample = { x, y, z, timestampMs, includesGravity: true };
+      const result = processAccelSample(detectorStateRef.current, sample, DEFAULT_PEDOMETER_CONFIG);
+      detectorStateRef.current = result.state;
+
+      setDynamicMagnitude(result.dynamicMagnitude);
+      setCadence(result.cadenceSpm);
+      setIsWalking(result.isWalking);
+
+      if (result.stepTriggered) {
+        const now = Date.now();
+        if (now - lastStepTimeRef.current > 280) {
+          lastStepTimeRef.current = now;
+          const delta = Math.max(1, result.state.stepsDetected - prevDetectorStepsRef.current);
+          prevDetectorStepsRef.current = result.state.stepsDetected;
+          setSessionSteps((prev) => prev + delta);
+          if (Platform.OS !== 'web') {
+            Vibration.vibrate(10);
+          }
         }
       }
-    }
-  }, [stepsDetected]);
+    },
+    []
+  );
 
-  // Start tracking
+  const updateDailyRecord = (active: boolean) => {
+    const today = formatLocalDateISO();
+    setStepsByDate((prev) => {
+      const existing = prev[today] || { date: today, totalSteps: 0, mobileSteps: 0, sessions: [] };
+      const next = {
+        ...prev,
+        [today]: {
+          ...existing,
+          trackerActive: active,
+          lastDeviceSyncAt: active ? new Date().toISOString() : existing.lastDeviceSyncAt,
+        },
+      };
+      void saveStepsData(next);
+      return next;
+    });
+  };
+
+  const addSession = async (session: StepSession) => {
+    setStepsByDate((prev) => {
+      const dayRecord = prev[session.date] || {
+        date: session.date,
+        totalSteps: 0,
+        mobileSteps: 0,
+        sessions: [],
+      };
+      const next = {
+        ...prev,
+        [session.date]: {
+          ...dayRecord,
+          totalSteps: dayRecord.totalSteps + session.steps,
+          mobileSteps: dayRecord.mobileSteps + (session.source === 'mobile' ? session.steps : 0),
+          sessions: [session, ...dayRecord.sessions],
+          lastDeviceSyncAt: new Date().toISOString(),
+        },
+      };
+      void saveStepsData(next);
+      return next;
+    });
+  };
+
+  const deleteSession = async (date: string, sessionId: string) => {
+    setStepsByDate((prev) => {
+      const dayRecord = prev[date];
+      if (!dayRecord) return prev;
+      const target = dayRecord.sessions.find((s) => s.id === sessionId);
+      if (!target) return prev;
+      const next = {
+        ...prev,
+        [date]: {
+          ...dayRecord,
+          totalSteps: Math.max(0, dayRecord.totalSteps - target.steps),
+          mobileSteps: Math.max(0, dayRecord.mobileSteps - (target.source === 'mobile' ? target.steps : 0)),
+          sessions: dayRecord.sessions.filter((s) => s.id !== sessionId),
+        },
+      };
+      void saveStepsData(next);
+      return next;
+    });
+  };
+
   const startTracking = async () => {
     if (isTracking) return;
-    
-    // Reset detector for new session
+    if (Platform.OS === 'web') {
+      setMessage('Live accelerometer sensor works on Android/iOS devices. Use Manual Entry below on web.');
+      return;
+    }
     detectorStateRef.current = createStepDetectorState();
-    setStepsDetected(0);
+    prevDetectorStepsRef.current = 0;
     setSessionSteps(0);
     setSessionStartTime(Date.now());
     setIsTracking(true);
-    setMessage('Tracking started. Put phone in pocket and walk.');
-    
+    setMessage('Tracking active — keep phone in pocket and walk.');
     subscriptionRef.current = Accelerometer.addListener(handleAccelerometerData);
-    
-    // Update daily record
     updateDailyRecord(true);
   };
 
-  // Stop tracking
   const stopTracking = async () => {
     if (!isTracking) return;
-    
     subscriptionRef.current?.remove();
     subscriptionRef.current = null;
     setIsTracking(false);
-    
-    // Save session if we have steps
+
     if (sessionSteps > 0 && sessionStartTime) {
-      const durationSeconds = Math.round((Date.now() - sessionStartTime) / 1000);
-      const metrics = calculateStepMetrics(sessionSteps, profile.currentWeightKg, profile.heightCm, profile.gender);
-      
-      const newSession: StepSession = {
+      const durationSeconds = Math.max(1, Math.round((Date.now() - sessionStartTime) / 1000));
+      const detectedPace = classifyCadencePace(cadence);
+      const metrics = calculateStepMetrics(
+        sessionSteps,
+        profile.currentWeightKg,
+        profile.heightCm,
+        profile.gender,
+        detectedPace
+      );
+      const today = formatLocalDateISO();
+      await addSession({
         id: `mobile-${Date.now()}`,
-        date: selectedDate,
+        date: today,
         startedAt: new Date(sessionStartTime).toISOString(),
         durationSeconds,
         steps: sessionSteps,
         distanceKm: metrics.distanceKm,
         caloriesBurned: metrics.caloriesBurned,
+        pace: detectedPace,
         source: 'mobile',
-      };
-      
-      await addSession(newSession);
-      setMessage(`Session saved: ${sessionSteps} steps, ${metrics.distanceKm} km, ${metrics.caloriesBurned} kcal`);
+      });
+      setSelectedDate(today);
+      setMessage(`Saved ${sessionSteps.toLocaleString()} steps (${metrics.distanceKm} km · ${metrics.caloriesBurned} kcal).`);
     } else {
       setMessage('Tracking stopped. No steps recorded.');
     }
-    
+
     setSessionSteps(0);
     setSessionStartTime(null);
     updateDailyRecord(false);
   };
 
-  const updateDailyRecord = (active: boolean) => {
-    setStepsByDate(prev => {
-      const today = getLocalDate();
-      const existing = prev[today] || { date: today, totalSteps: 0, mobileSteps: 0, sessions: [] };
-      const updated = {
-        ...existing,
-        trackerActive: active,
-        lastDeviceSyncAt: active ? new Date().toISOString() : existing.lastDeviceSyncAt,
-      };
-      return { ...prev, [today]: updated };
-    });
-  };
-
-  const addSession = async (session: StepSession) => {
-    setStepsByDate(prev => {
-      const dayRecord = prev[session.date] || { date: session.date, totalSteps: 0, mobileSteps: 0, sessions: [] };
-      const updated = {
-        ...dayRecord,
-        totalSteps: dayRecord.totalSteps + session.steps,
-        mobileSteps: dayRecord.mobileSteps + (session.source === 'mobile' ? session.steps : 0),
-        sessions: [...dayRecord.sessions, session],
-        lastDeviceSyncAt: new Date().toISOString(),
-      };
-      const newData = { ...prev, [session.date]: updated };
-      saveStepsData(newData);
-      return newData;
-    });
-  };
-
-  const deleteSession = async (date: string, sessionId: string) => {
-    setStepsByDate(prev => {
-      const dayRecord = prev[date];
-      if (!dayRecord) return prev;
-      
-      const session = dayRecord.sessions.find(s => s.id === sessionId);
-      if (!session) return prev;
-      
-      const updated = {
-        ...dayRecord,
-        totalSteps: Math.max(0, dayRecord.totalSteps - session.steps),
-        mobileSteps: Math.max(0, dayRecord.mobileSteps - (session.source === 'mobile' ? session.steps : 0)),
-        sessions: dayRecord.sessions.filter(s => s.id !== sessionId),
-      };
-      const newData = { ...prev, [date]: updated };
-      saveStepsData(newData);
-      return newData;
-    });
-  };
-
   const handleManualAdd = async () => {
     const steps = Math.round(Number(manualStepsInput));
-    const minutes = Math.round(Number(manualMinutesInput));
-    
     if (!Number.isFinite(steps) || steps < 1 || steps > 100000) {
-      Alert.alert('Invalid', 'Enter steps between 1 and 100,000');
+      const msg = 'Enter a step count between 1 and 100,000.';
+      if (Platform.OS === 'web') setMessage(msg);
+      else Alert.alert('Invalid steps', msg);
       return;
     }
-    
-    const metrics = calculateStepMetrics(steps, profile.currentWeightKg, profile.heightCm, profile.gender);
-    const session: StepSession = {
+
+    const metrics = calculateStepMetrics(
+      steps,
+      profile.currentWeightKg,
+      profile.heightCm,
+      profile.gender,
+      manualPace
+    );
+    await addSession({
       id: `manual-${Date.now()}`,
       date: selectedDate,
       startedAt: new Date().toISOString(),
-      durationSeconds: Math.max(1, minutes) * 60,
+      durationSeconds: metrics.durationSeconds,
       steps,
       distanceKm: metrics.distanceKm,
       caloriesBurned: metrics.caloriesBurned,
+      pace: manualPace,
       source: 'manual',
-    };
-    
-    await addSession(session);
+    });
     setManualStepsInput('');
-    setShowManualEntry(false);
-    setMessage(`Manual entry added: ${steps} steps`);
+    setMessage(`Added ${steps.toLocaleString()} ${manualPace}-pace steps (${metrics.caloriesBurned} kcal).`);
   };
 
-  const dayRecord = stepsByDate[selectedDate] || { date: selectedDate, totalSteps: 0, mobileSteps: 0, sessions: [] };
-  const totalSteps = dayRecord.totalSteps;
-  const mobileSteps = dayRecord.mobileSteps;
-  const manualSteps = Math.max(0, totalSteps - mobileSteps);
-  const goalPercent = Math.min(100, Math.round((totalSteps / Math.max(1, profile.dailyStepGoal)) * 100));
-  const metrics = calculateStepMetrics(totalSteps, profile.currentWeightKg, profile.heightCm, profile.gender);
+  const handleSaveProfileModal = async () => {
+    const w = Math.max(30, Math.min(300, Number(draftWeight) || profile.currentWeightKg));
+    const h = Math.max(100, Math.min(240, Number(draftHeight) || profile.heightCm));
+    const g = Math.max(1000, Math.min(50000, Math.round(Number(draftGoal) || profile.dailyStepGoal)));
+    await saveProfile({
+      ...profile,
+      currentWeightKg: w,
+      heightCm: h,
+      dailyStepGoal: g,
+      gender: draftGender,
+    });
+    setShowProfileModal(false);
+    setMessage(`Updated body metrics: ${w} kg · ${h} cm · ${g.toLocaleString()} step goal.`);
+  };
 
-  const today = getLocalDate();
-  const isToday = selectedDate === today;
-  const canManualEntry = !isToday || !dayRecord.trackerActive;
+  const todayISO = formatLocalDateISO();
+  const isToday = selectedDate === todayISO;
+  const dayRecord = stepsByDate[selectedDate] || {
+    date: selectedDate,
+    totalSteps: 0,
+    mobileSteps: 0,
+    sessions: [],
+  };
+  const liveExtraSteps = isToday && isTracking ? sessionSteps : 0;
+  const totalSteps = dayRecord.totalSteps + liveExtraSteps;
+  const goalPercent = Math.min(100, Math.round((totalSteps / Math.max(1, profile.dailyStepGoal)) * 100));
+
+  // Aggregate metrics using each session's pace + user's body weight/height
+  const dayMetrics = useMemo(() => {
+    const sessionStepsSum = dayRecord.sessions.reduce((s, x) => s + x.steps, 0);
+    const nonSessionSteps = Math.max(0, dayRecord.totalSteps - sessionStepsSum) + liveExtraSteps;
+    const base = calculateStepMetrics(
+      nonSessionSteps,
+      profile.currentWeightKg,
+      profile.heightCm,
+      profile.gender,
+      isTracking ? classifyCadencePace(cadence) : 'normal'
+    );
+    return dayRecord.sessions.reduce(
+      (acc, s) => {
+        const m = calculateStepMetrics(
+          s.steps,
+          profile.currentWeightKg,
+          profile.heightCm,
+          profile.gender,
+          s.pace ?? 'normal'
+        );
+        return {
+          distanceKm: Math.round((acc.distanceKm + m.distanceKm) * 100) / 100,
+          caloriesBurned: acc.caloriesBurned + m.caloriesBurned,
+          moveMinutes: acc.moveMinutes + m.moveMinutes,
+        };
+      },
+      {
+        distanceKm: base.distanceKm,
+        caloriesBurned: base.caloriesBurned,
+        moveMinutes: base.moveMinutes,
+      }
+    );
+  }, [dayRecord, liveExtraSteps, profile, isTracking, cadence]);
+
+  const moveGoalPercent = Math.min(
+    100,
+    Math.round((dayMetrics.moveMinutes / Math.max(1, profile.dailyMoveGoalMin)) * 100)
+  );
+
+  // Weekly Google-Fit stats & 7-day chart
+  const recentDates = useMemo(() => getRecentDatesISO(7), []);
+  const weeklyStats = useMemo(() => {
+    const bars = recentDates.map((d) => ({
+      date: d,
+      shortLabel: new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 1),
+      dayNum: d.slice(8),
+      steps: (stepsByDate[d]?.totalSteps ?? 0) + (d === todayISO && isTracking ? sessionSteps : 0),
+    }));
+    const weeklyTotal = bars.reduce((s, b) => s + b.steps, 0);
+    const dailyAvg = Math.round(weeklyTotal / 7);
+    const allCounts = Object.values(stepsByDate).map((r) => r.totalSteps);
+    const personalBest = Math.max(totalSteps, ...(allCounts.length ? allCounts : [0]));
+
+    let streak = 0;
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (bars[i].steps >= profile.dailyStepGoal) streak++;
+      else if (i < bars.length - 1) break;
+    }
+    return { bars, weeklyTotal, dailyAvg, personalBest, streak };
+  }, [recentDates, stepsByDate, todayISO, isTracking, sessionSteps, totalSteps, profile.dailyStepGoal]);
+
+  const parsedManualSteps = Math.round(Number(manualStepsInput));
+  const manualPreview =
+    Number.isFinite(parsedManualSteps) && parsedManualSteps >= 1 && parsedManualSteps <= 100000
+      ? calculateStepMetrics(
+          parsedManualSteps,
+          profile.currentWeightKg,
+          profile.heightCm,
+          profile.gender,
+          manualPace
+        )
+      : null;
+
+  const outerR = 84;
+  const outerC = 2 * Math.PI * outerR;
+  const innerR = 66;
+  const innerC = 2 * Math.PI * innerR;
+  const maxChartSteps = Math.max(profile.dailyStepGoal, ...weeklyStats.bars.map((b) => b.steps), 1000);
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Header */}
-        <View style={styles.header}>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Top Bar */}
+        <View style={styles.topBar}>
           <View>
-            <Text style={styles.subtitle}>{profile.heightCm} cm stride · {profile.currentWeightKg} kg</Text>
-            <Text style={styles.title}>Daily Steps</Text>
+            <Text style={styles.brandLabel}>AFZYFIT · GOOGLE FIT ENGINE</Text>
+            <Text style={styles.title}>Steps &amp; Activity</Text>
           </View>
+          <TouchableOpacity
+            style={styles.profilePill}
+            onPress={() => setShowProfileModal(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.profilePillText}>
+              {profile.currentWeightKg} kg · {profile.heightCm} cm
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Progress Ring */}
-        <View style={styles.progressSection}>
-          <View style={styles.ringContainer}>
-            <Svg width={180} height={180} style={styles.ringSvg}>
+        {/* 7-Day Date Strip */}
+        <View style={styles.dateStrip}>
+          {weeklyStats.bars.map((item) => {
+            const active = item.date === selectedDate;
+            const hitGoal = item.steps >= profile.dailyStepGoal;
+            return (
+              <TouchableOpacity
+                key={item.date}
+                style={[styles.dateChip, active && styles.dateChipActive]}
+                onPress={() => setSelectedDate(item.date)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.dateWeekday, active && styles.dateTextActive]}>{item.shortLabel}</Text>
+                <Text style={[styles.dateDayNum, active && styles.dateTextActive]}>{item.dayNum}</Text>
+                <View style={[styles.dateDot, hitGoal ? styles.dotGoal : item.steps > 0 ? styles.dotHasData : styles.dotEmpty]} />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Google Fit Dual-Ring Hero Card */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroHeaderRow}>
+            <Text style={styles.heroDateText}>{isToday ? `Today · ${selectedDate}` : selectedDate}</Text>
+            <View style={[styles.statusBadge, isTracking ? styles.statusActive : styles.statusIdle]}>
+              <View style={[styles.statusDot, { backgroundColor: isTracking ? '#4ADE80' : '#A1A1AA' }]} />
+              <Text style={styles.statusText}>
+                {isTracking ? `Live · ${cadence} spm` : 'Sensor Ready'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.ringWrapper}>
+            <Svg width={200} height={200}>
+              {/* Outer Ring: Steps */}
+              <Circle cx={100} cy={100} r={outerR} fill="none" stroke="#27272A" strokeWidth={12} />
               <Circle
-                cx={90}
-                cy={90}
-                r={78}
-                fill="none"
-                stroke="#27272A"
-                strokeWidth={12}
-              />
-              <Circle
-                cx={90}
-                cy={90}
-                r={78}
+                cx={100}
+                cy={100}
+                r={outerR}
                 fill="none"
                 stroke="#EF4444"
                 strokeWidth={12}
                 strokeLinecap="round"
-                strokeDasharray={2 * Math.PI * 78}
-                strokeDashoffset={2 * Math.PI * 78 * (1 - goalPercent / 100)}
+                strokeDasharray={outerC}
+                strokeDashoffset={outerC * (1 - goalPercent / 100)}
+                transform="rotate(-90 100 100)"
               />
-              <SvgText x={90} y={80} textAnchor="middle" fontSize={8} fill="#71717A" fontWeight="600">
-                Steps today
+              {/* Inner Ring: Move Minutes */}
+              <Circle cx={100} cy={100} r={innerR} fill="none" stroke="#1F2937" strokeWidth={9} />
+              <Circle
+                cx={100}
+                cy={100}
+                r={innerR}
+                fill="none"
+                stroke="#10B981"
+                strokeWidth={9}
+                strokeLinecap="round"
+                strokeDasharray={innerC}
+                strokeDashoffset={innerC * (1 - moveGoalPercent / 100)}
+                transform="rotate(-90 100 100)"
+              />
+              <SvgText x={100} y={84} textAnchor="middle" fontSize={11} fill="#A1A1AA" fontWeight="600">
+                STEPS
               </SvgText>
-              <SvgText x={90} y={105} textAnchor="middle" fontSize={36} fill="#fff" fontWeight="bold" fontFamily="monospace">
+              <SvgText x={100} y={114} textAnchor="middle" fontSize={30} fill="#FFFFFF" fontWeight="bold">
                 {totalSteps.toLocaleString()}
               </SvgText>
-              <SvgText x={90} y={125} textAnchor="middle" fontSize={10} fill="#EF4444" fontWeight="600" fontFamily="monospace">
+              <SvgText x={100} y={133} textAnchor="middle" fontSize={10} fill="#EF4444" fontWeight="600">
                 {goalPercent}% of {profile.dailyStepGoal.toLocaleString()}
               </SvgText>
             </Svg>
+          </View>
 
-            {/* Metrics Grid */}
-            <View style={styles.metricsGrid}>
-              <MetricCard label="Distance" value={`${metrics.distanceKm} km`} />
-              <MetricCard label="Calories" value={`${metrics.caloriesBurned} kcal`} />
-              <MetricCard label="Phone Steps" value={mobileSteps.toLocaleString()} />
-              <MetricCard label="Manual Steps" value={manualSteps.toLocaleString()} />
+          {/* Ring Legend + Google Fit 4-Metric Grid */}
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
+              <Text style={styles.legendText}>Steps ({totalSteps.toLocaleString()})</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
+              <Text style={styles.legendText}>Move Min ({dayMetrics.moveMinutes}/{profile.dailyMoveGoalMin}m)</Text>
             </View>
           </View>
 
-          {/* Tracking Controls */}
-          <View style={styles.trackingCard}>
-            <View style={styles.trackingHeader}>
-              <SvgIcon name="smartphone" size={20} color="#EF4444" />
-              <Text style={styles.trackingTitle}>Phone step tracking</Text>
-            </View>
-            
-            <Text style={[styles.trackingStatus, { color: isTracking ? '#4ADE80' : '#71717A' }]}>
-              {isTracking 
-                ? `Tracking active · ${sessionSteps} steps this session · ${cadence} spm`
-                : 'Tracking is off. Tap to start.'}
-            </Text>
-            
-            <Text style={styles.trackingHint}>
-              Put phone in pocket. Steps counted via accelerometer.
-            </Text>
+          <View style={styles.metricsGrid}>
+            <MetricTile label="Distance" value={`${dayMetrics.distanceKm} km`} accent="#F4F4F5" />
+            <MetricTile label="Step Burn" value={`${dayMetrics.caloriesBurned} kcal`} accent="#FCA5A5" />
+            <MetricTile label="Move Min" value={`${dayMetrics.moveMinutes} min`} accent="#6EE7B7" />
+            <MetricTile
+              label="Remaining"
+              value={`${Math.max(0, profile.dailyStepGoal - totalSteps).toLocaleString()}`}
+              accent="#FCD34D"
+            />
+          </View>
+        </View>
 
-            {!isTracking ? (
-              <TouchableOpacity style={styles.primaryButton} onPress={startTracking} activeOpacity={0.8}>
-                <Text style={styles.primaryButtonText}>Start Tracking</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity style={styles.stopButton} onPress={stopTracking} activeOpacity={0.8}>
-                <Text style={styles.stopButtonText}>Stop & Save Session</Text>
-              </TouchableOpacity>
-            )}
-
-            {message && (
-              <Text style={styles.message}>{message}</Text>
-            )}
+        {/* Live Pocket Sensor Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Live Step Sensor</Text>
+            <Text style={styles.cardSub}>
+              {isTracking ? (isWalking ? 'Walking detected' : 'Waiting for stride...') : '20Hz Accelerometer'}
+            </Text>
           </View>
 
-          {/* Manual Entry */}
-          {canManualEntry && (
-            <View style={styles.manualCard}>
-              <Text style={styles.sectionTitle}>Manual step entry</Text>
-              <Text style={styles.sectionHint}>Available while phone tracking is off or for past dates.</Text>
-              
-              <View style={styles.manualForm}>
-                <ManualInput
-                  label="Steps"
-                  placeholder="Enter steps"
-                  value={manualStepsInput}
-                  onChangeText={setManualStepsInput}
-                  keyboardType="numeric"
-                  maxLength={6}
-                />
-                <ManualInput
-                  label="Walking minutes"
-                  placeholder="20"
-                  value={manualMinutesInput}
-                  onChangeText={setManualMinutesInput}
-                  keyboardType="numeric"
-                  maxLength={4}
-                />
-                <TouchableOpacity style={styles.primaryButton} onPress={handleManualAdd} activeOpacity={0.8}>
-                  <Text style={styles.primaryButtonText}>Add steps</Text>
-                </TouchableOpacity>
+          {isTracking && (
+            <View style={styles.liveStatsBox}>
+              <View style={styles.liveStat}>
+                <Text style={styles.liveStatLabel}>Session Steps</Text>
+                <Text style={styles.liveStatVal}>{sessionSteps.toLocaleString()}</Text>
+              </View>
+              <View style={styles.liveStat}>
+                <Text style={styles.liveStatLabel}>Cadence</Text>
+                <Text style={styles.liveStatVal}>{cadence} spm</Text>
+              </View>
+              <View style={styles.liveStat}>
+                <Text style={styles.liveStatLabel}>Pace</Text>
+                <Text style={styles.liveStatVal}>{classifyCadencePace(cadence).toUpperCase()}</Text>
               </View>
             </View>
           )}
 
-          {/* Sessions List */}
-          <View style={styles.sessionsCard}>
-            <View style={styles.sessionsHeader}>
-              <Text style={styles.sectionTitle}>Sessions · {selectedDate}</Text>
-              <Text style={styles.sectionHint}>
-                {dayRecord.sessions.length} entries · {totalSteps.toLocaleString()} total steps
+          {isTracking && (
+            <View style={styles.motionBarBg}>
+              <View
+                style={[
+                  styles.motionBarFill,
+                  { width: `${Math.min(100, Math.round((dynamicMagnitude / 6) * 100))}%` },
+                ]}
+              />
+            </View>
+          )}
+
+          {!isTracking ? (
+            <TouchableOpacity style={styles.primaryBtn} onPress={startTracking} activeOpacity={0.85}>
+              <Text style={styles.primaryBtnText}>Start Pocket Tracking</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity style={styles.stopBtn} onPress={stopTracking} activeOpacity={0.85}>
+              <Text style={styles.stopBtnText}>Stop &amp; Save Session</Text>
+            </TouchableOpacity>
+          )}
+
+          {message && <Text style={styles.statusMessage}>{message}</Text>}
+        </View>
+
+        {/* Manual Entry (Steps + Pace ONLY — no Minutes input) */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Quick Manual Step Entry</Text>
+          <Text style={styles.cardSub}>
+            Enter steps &amp; pace — distance, calories &amp; time auto-calculate for {profile.currentWeightKg} kg · {profile.heightCm} cm.
+          </Text>
+
+          <View style={styles.manualRow}>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter steps (e.g. 5000)"
+              placeholderTextColor="#71717A"
+              value={manualStepsInput}
+              onChangeText={setManualStepsInput}
+              keyboardType="numeric"
+              maxLength={6}
+            />
+            <TouchableOpacity style={styles.addBtn} onPress={handleManualAdd} activeOpacity={0.85}>
+              <Text style={styles.addBtnText}>Add</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.paceRow}>
+            {PACE_OPTIONS.map((opt) => {
+              const active = manualPace === opt.id;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  style={[styles.paceChip, active && styles.paceChipActive]}
+                  onPress={() => setManualPace(opt.id)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.paceLabel, active && styles.paceLabelActive]}>{opt.label}</Text>
+                  <Text style={styles.paceSpm}>{opt.spm}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {manualPreview && (
+            <View style={styles.previewBox}>
+              <Text style={styles.previewText}>
+                {manualPace.toUpperCase()} · {manualPreview.distanceKm} km · {manualPreview.caloriesBurned} kcal · ~{manualPreview.estimatedMinutes} min
               </Text>
             </View>
-            
-            {dayRecord.sessions.length === 0 ? (
-              <Text style={styles.emptyState}>
-                {isTracking ? 'Walk to record a session...' : 'No sessions yet. Start tracking or add manually.'}
-              </Text>
-            ) : (
-              <View style={styles.sessionsList}>
-                {dayRecord.sessions.map((session) => (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    onDelete={() => deleteSession(selectedDate, session.id)}
+          )}
+        </View>
+
+        {/* Google Fit 7-Day Activity & Insights */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>7-Day Step Trend</Text>
+            <Text style={styles.cardSub}>Goal: {profile.dailyStepGoal.toLocaleString()}/day</Text>
+          </View>
+
+          <View style={styles.chartWrap}>
+            <Svg width="100%" height={150} viewBox="0 0 320 150">
+              {/* Goal dashed line */}
+              {(() => {
+                const goalY = 120 - Math.round((profile.dailyStepGoal / maxChartSteps) * 100);
+                return (
+                  <Line
+                    x1={10}
+                    y1={goalY}
+                    x2={310}
+                    y2={goalY}
+                    stroke="#52525B"
+                    strokeDasharray="4,4"
+                    strokeWidth={1.2}
                   />
-                ))}
-              </View>
-            )}
+                );
+              })()}
+              {weeklyStats.bars.map((bar, idx) => {
+                const barH = Math.max(4, Math.round((bar.steps / maxChartSteps) * 100));
+                const x = 18 + idx * 42;
+                const y = 120 - barH;
+                const active = bar.date === selectedDate;
+                const hit = bar.steps >= profile.dailyStepGoal;
+                return (
+                  <React.Fragment key={bar.date}>
+                    <Rect
+                      x={x}
+                      y={y}
+                      width={24}
+                      height={barH}
+                      rx={6}
+                      fill={active ? '#EF4444' : hit ? '#10B981' : '#3F3F46'}
+                    />
+                    <SvgText x={x + 12} y={138} textAnchor="middle" fontSize={10} fill={active ? '#FFFFFF' : '#A1A1AA'}>
+                      {bar.shortLabel}
+                    </SvgText>
+                  </React.Fragment>
+                );
+              })}
+            </Svg>
+          </View>
+
+          <View style={styles.metricsGrid}>
+            <MetricTile label="7-Day Total" value={weeklyStats.weeklyTotal.toLocaleString()} accent="#F4F4F5" />
+            <MetricTile label="Daily Avg" value={weeklyStats.dailyAvg.toLocaleString()} accent="#F4F4F5" />
+            <MetricTile label="Goal Streak" value={`${weeklyStats.streak}d`} accent="#6EE7B7" />
+            <MetricTile label="Personal Best" value={weeklyStats.personalBest.toLocaleString()} accent="#FCD34D" />
           </View>
         </View>
+
+        {/* Sessions History */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Sessions · {selectedDate}</Text>
+            <Text style={styles.cardSub}>{dayRecord.sessions.length} entries</Text>
+          </View>
+
+          {dayRecord.sessions.length === 0 ? (
+            <Text style={styles.emptyText}>No sessions recorded for {selectedDate} yet.</Text>
+          ) : (
+            <View style={styles.sessionsList}>
+              {dayRecord.sessions.map((s) => (
+                <View key={s.id} style={styles.sessionRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sessionSteps}>
+                      {s.steps.toLocaleString()} steps{' '}
+                      <Text style={styles.sessionBadge}>
+                        {s.source === 'mobile' ? 'SENSOR' : 'MANUAL'}
+                        {s.pace ? ` · ${s.pace.toUpperCase()}` : ''}
+                      </Text>
+                    </Text>
+                    <Text style={styles.sessionMeta}>
+                      {s.distanceKm} km · {s.caloriesBurned} kcal · ~{Math.max(1, Math.round(s.durationSeconds / 60))} min
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={() => void deleteSession(selectedDate, s.id)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.deleteBtnText}>Delete</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
       </ScrollView>
+
+      {/* Body Metrics Calibration Modal */}
+      <Modal visible={showProfileModal} transparent animationType="fade" onRequestClose={() => setShowProfileModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Body Metrics &amp; Step Goal</Text>
+            <Text style={styles.modalSub}>Calibrates stride length, distance, and calorie burn.</Text>
+
+            <Text style={styles.fieldLabel}>Weight (kg)</Text>
+            <TextInput style={styles.modalInput} value={draftWeight} onChangeText={setDraftWeight} keyboardType="numeric" />
+
+            <Text style={styles.fieldLabel}>Height (cm)</Text>
+            <TextInput style={styles.modalInput} value={draftHeight} onChangeText={setDraftHeight} keyboardType="numeric" />
+
+            <Text style={styles.fieldLabel}>Daily Step Goal</Text>
+            <TextInput style={styles.modalInput} value={draftGoal} onChangeText={setDraftGoal} keyboardType="numeric" />
+
+            <Text style={styles.fieldLabel}>Gender</Text>
+            <View style={styles.genderRow}>
+              {(['male', 'female'] as const).map((g) => (
+                <TouchableOpacity
+                  key={g}
+                  style={[styles.genderBtn, draftGender === g && styles.genderBtnActive]}
+                  onPress={() => setDraftGender(g)}
+                >
+                  <Text style={[styles.genderBtnText, draftGender === g && styles.paceLabelActive]}>
+                    {g.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowProfileModal(false)}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveBtn} onPress={() => void handleSaveProfileModal()}>
+                <Text style={styles.saveBtnText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-// Components
-function MetricCard({ label, value }: { label: string; value: string }) {
+function MetricTile({ label, value, accent }: { label: string; value: string; accent: string }) {
   return (
-    <View style={styles.metricCard}>
+    <View style={styles.metricTile}>
       <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{value}</Text>
+      <Text style={[styles.metricValue, { color: accent }]}>{value}</Text>
     </View>
   );
-}
-
-function ManualInput({ label, placeholder, value, onChangeText, keyboardType, maxLength }: {
-  label: string;
-  placeholder: string;
-  value: string;
-  onChangeText: (text: string) => void;
-  keyboardType?: 'numeric' | 'default';
-  maxLength?: number;
-}) {
-  return (
-    <View style={styles.inputGroup}>
-      <Text style={styles.inputLabel}>{label}</Text>
-      <TextInput
-        style={styles.textInput}
-        placeholder={placeholder}
-        value={value}
-        onChangeText={onChangeText}
-        keyboardType={keyboardType}
-        maxLength={maxLength}
-      />
-    </View>
-  );
-}
-
-function SessionRow({ session, onDelete }: { session: StepSession; onDelete: () => void }) {
-  const durationMin = Math.max(1, Math.round(session.durationSeconds / 60));
-  
-  return (
-    <TouchableOpacity style={styles.sessionRow} onPress={onDelete} activeOpacity={0.7}>
-      <View style={styles.sessionInfo}>
-        <Text style={styles.sessionSteps}>{session.steps.toLocaleString()} steps</Text>
-        <Text style={styles.sessionDetails}>
-          {session.distanceKm} km · {session.caloriesBurned} kcal · {durationMin} min
-          {' · ' + (session.source === 'mobile' ? '📱 Phone' : '✏️ Manual')}
-        </Text>
-      </View>
-      <SvgIcon name="trash" size={20} color="#71717A" />
-    </TouchableOpacity>
-  );
-}
-
-function SvgIcon({ name, size, color }: { name: string; size: number; color: string }) {
-  const icons: Record<string, React.ReactElement> = {
-    smartphone: (
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <Rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
-        <Line x1="12" y1="18" x2="12.01" y2="18" />
-      </Svg>
-    ),
-    trash: (
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <Path d="M3 6h18" />
-        <Path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-        <Path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-      </Svg>
-    ),
-  };
-  return icons[name] || <Svg width={size} height={size} />;
 }
 
 const styles = StyleSheet.create({
-  container: {
+  container: { flex: 1, backgroundColor: '#09090B' },
+  scrollContent: { padding: 16, paddingBottom: 36, gap: 14 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  brandLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#EF4444' },
+  title: { fontSize: 22, fontWeight: '800', color: '#FFFFFF', marginTop: 2 },
+  profilePill: {
+    backgroundColor: '#18181E',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  profilePillText: { color: '#E4E4E7', fontSize: 12, fontWeight: '600' },
+
+  dateStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  dateChip: {
     flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 14,
     backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: '#1F1F26',
   },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 100,
-  },
-  header: {
-    marginBottom: 20,
-  },
-  subtitle: {
-    fontSize: 11,
-    color: '#71717A',
-    fontWeight: '600',
-    letterSpacing: 0.5,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginTop: 4,
-  },
-  progressSection: {
-    gap: 20,
-  },
-  ringContainer: {
-    alignItems: 'center',
-  },
-  ringSvg: {
-    width: 180,
-    height: 180,
-  },
-  ringProgress: {},
-  metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 12,
-    width: '100%',
-    marginTop: 16,
-  },
-  metricCard: {
-    width: '45%',
-    minWidth: 140,
-    padding: 16,
-    backgroundColor: '#18181E',
+  dateChipActive: { backgroundColor: '#DC2626', borderColor: '#EF4444' },
+  dateWeekday: { fontSize: 10, color: '#A1A1AA', fontWeight: '600' },
+  dateDayNum: { fontSize: 13, color: '#F4F4F5', fontWeight: '700', marginTop: 2 },
+  dateTextActive: { color: '#FFFFFF' },
+  dateDot: { width: 5, height: 5, borderRadius: 3, marginTop: 4 },
+  dotGoal: { backgroundColor: '#10B981' },
+  dotHasData: { backgroundColor: '#EF4444' },
+  dotEmpty: { backgroundColor: 'transparent' },
+
+  heroCard: {
+    backgroundColor: '#121216',
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: '#27272A',
-    borderRadius: 16,
-    alignItems: 'center',
+    padding: 18,
   },
-  metricLabel: {
-    fontSize: 10,
-    color: '#71717A',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  metricValue: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#fff',
-    fontFamily: 'monospace',
-    marginTop: 4,
-  },
-  trackingCard: {
-    backgroundColor: '#18181E',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 20,
-    padding: 20,
-    marginTop: 8,
-  },
-  trackingHeader: {
+  heroHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heroDateText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
+  statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  trackingTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-  },
-  trackingStatus: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 8,
-  },
-  trackingHint: {
-    fontSize: 12,
-    color: '#71717A',
-    lineHeight: 18,
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#EF4444',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 50,
-  },
-  primaryButtonText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  stopButton: {
-    backgroundColor: '#27272A',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#EF4444',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 50,
   },
-  stopButtonText: {
-    color: '#EF4444',
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  message: {
-    marginTop: 12,
+  statusActive: { backgroundColor: '#052E16', borderColor: '#166534' },
+  statusIdle: { backgroundColor: '#18181E', borderColor: '#27272A' },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusText: { color: '#E4E4E7', fontSize: 11, fontWeight: '600' },
+
+  ringWrapper: { alignItems: 'center', justifyContent: 'center', marginVertical: 10 },
+  legendRow: { flexDirection: 'row', justifyContent: 'center', gap: 18, marginBottom: 14 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { color: '#D4D4D8', fontSize: 12, fontWeight: '600' },
+
+  metricsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  metricTile: {
+    width: '48.5%',
+    backgroundColor: '#18181E',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
     padding: 12,
-    backgroundColor: '#27272A',
-    borderRadius: 12,
-    fontSize: 13,
-    color: '#E4E4E7',
-    lineHeight: 18,
   },
-  manualCard: {
-    backgroundColor: '#18181E',
+  metricLabel: { color: '#A1A1AA', fontSize: 11, fontWeight: '500' },
+  metricValue: { fontSize: 17, fontWeight: '800', marginTop: 3 },
+
+  card: {
+    backgroundColor: '#121216',
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: '#27272A',
-    borderRadius: 20,
-    padding: 20,
-    marginTop: 16,
+    padding: 16,
+    gap: 10,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-    marginBottom: 4,
-  },
-  sectionHint: {
-    fontSize: 12,
-    color: '#71717A',
-    marginBottom: 16,
-  },
-  manualForm: {
-    gap: 12,
-  },
-  inputGroup: {
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  cardSub: { color: '#A1A1AA', fontSize: 12, lineHeight: 17 },
+
+  liveStatsBox: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: '#18181E', borderRadius: 14, padding: 12 },
+  liveStat: { alignItems: 'center', flex: 1 },
+  liveStatLabel: { color: '#A1A1AA', fontSize: 10 },
+  liveStatVal: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 2 },
+  motionBarBg: { height: 6, borderRadius: 3, backgroundColor: '#27272A', overflow: 'hidden' },
+  motionBarFill: { height: '100%', backgroundColor: '#10B981' },
+
+  primaryBtn: { backgroundColor: '#DC2626', borderRadius: 14, paddingVertical: 13, alignItems: 'center' },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  stopBtn: { backgroundColor: '#27272A', borderRadius: 14, paddingVertical: 13, alignItems: 'center', borderWidth: 1, borderColor: '#EF4444' },
+  stopBtnText: { color: '#FCA5A5', fontSize: 14, fontWeight: '700' },
+  statusMessage: { color: '#D4D4D8', fontSize: 12, backgroundColor: '#18181E', padding: 10, borderRadius: 10 },
+
+  manualRow: { flexDirection: 'row', gap: 8 },
+  input: {
     flex: 1,
-  },
-  inputLabel: {
-    fontSize: 11,
-    color: '#71717A',
-    marginBottom: 6,
-    fontWeight: '600',
-  },
-  textInput: {
-    backgroundColor: '#0A0A0B',
+    backgroundColor: '#09090B',
     borderWidth: 1,
     borderColor: '#27272A',
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: '#fff',
-    fontFamily: 'monospace',
+    paddingVertical: 11,
+    color: '#FFFFFF',
+    fontSize: 14,
   },
-  sessionsCard: {
-    backgroundColor: '#18181E',
+  addBtn: { backgroundColor: '#DC2626', borderRadius: 12, paddingHorizontal: 18, justifyContent: 'center' },
+  addBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+
+  paceRow: { flexDirection: 'row', gap: 8 },
+  paceChip: {
+    flex: 1,
+    backgroundColor: '#09090B',
     borderWidth: 1,
     borderColor: '#27272A',
-    borderRadius: 20,
-    padding: 20,
-    marginTop: 16,
-  },
-  sessionsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    borderRadius: 12,
+    paddingVertical: 8,
     alignItems: 'center',
-    marginBottom: 16,
   },
-  sessionsList: {
-    gap: 8,
-  },
+  paceChipActive: { backgroundColor: '#450A0A', borderColor: '#EF4444' },
+  paceLabel: { color: '#A1A1AA', fontSize: 12, fontWeight: '700' },
+  paceLabelActive: { color: '#FFFFFF' },
+  paceSpm: { color: '#71717A', fontSize: 10, marginTop: 2 },
+  previewBox: { backgroundColor: '#052E16', borderWidth: 1, borderColor: '#166534', borderRadius: 10, padding: 9 },
+  previewText: { color: '#6EE7B7', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+
+  chartWrap: { alignItems: 'center', justifyContent: 'center', paddingTop: 4 },
+  emptyText: { color: '#71717A', fontSize: 13, textAlign: 'center', paddingVertical: 14 },
+  sessionsList: { gap: 8 },
   sessionRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    backgroundColor: '#18181E',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
   },
-  sessionInfo: {
+  sessionSteps: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  sessionBadge: { color: '#EF4444', fontSize: 10, fontWeight: '700' },
+  sessionMeta: { color: '#A1A1AA', fontSize: 12, marginTop: 2 },
+  deleteBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#27272A' },
+  deleteBtnText: { color: '#FCA5A5', fontSize: 11, fontWeight: '600' },
+
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
+  modalCard: { backgroundColor: '#121216', borderRadius: 22, borderWidth: 1, borderColor: '#27272A', padding: 18, gap: 10 },
+  modalTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  modalSub: { color: '#A1A1AA', fontSize: 12 },
+  fieldLabel: { color: '#D4D4D8', fontSize: 12, fontWeight: '600', marginTop: 4 },
+  modalInput: {
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+  genderRow: { flexDirection: 'row', gap: 8 },
+  genderBtn: {
     flex: 1,
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
   },
-  sessionSteps: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: '#fff',
-    fontFamily: 'monospace',
-  },
-  sessionDetails: {
-    fontSize: 11,
-    color: '#71717A',
-    marginTop: 2,
-    fontFamily: 'monospace',
-  },
-  emptyState: {
-    textAlign: 'center',
-    color: '#71717A',
-    paddingVertical: 24,
-    fontSize: 13,
-  },
+  genderBtnActive: { backgroundColor: '#450A0A', borderColor: '#EF4444' },
+  genderBtnText: { color: '#A1A1AA', fontSize: 12, fontWeight: '700' },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  cancelBtn: { flex: 1, backgroundColor: '#27272A', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  cancelBtnText: { color: '#E4E4E7', fontWeight: '600' },
+  saveBtn: { flex: 1, backgroundColor: '#DC2626', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  saveBtnText: { color: '#FFFFFF', fontWeight: '700' },
 });

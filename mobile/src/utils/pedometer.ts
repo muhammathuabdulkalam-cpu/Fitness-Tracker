@@ -412,27 +412,52 @@ export function processAccelSample(
   };
 }
 
+export type StepPace = 'slow' | 'normal' | 'fast';
+
+const STEP_PACE_CONFIG: Record<
+  StepPace,
+  { strideFactor: number; kcalPerKgKm: number; stepsPerMin: number; moveFactor: number }
+> = {
+  slow: { strideFactor: 0.94, kcalPerKgKm: 0.58, stepsPerMin: 80, moveFactor: 0.75 },
+  normal: { strideFactor: 1.0, kcalPerKgKm: 0.72, stepsPerMin: 105, moveFactor: 1.0 },
+  fast: { strideFactor: 1.12, kcalPerKgKm: 0.88, stepsPerMin: 130, moveFactor: 1.25 },
+};
+
 /**
- * Calculate distance and calories from steps
+ * Calculate distance, calories, estimated duration, and Google-Fit-style Move Minutes
+ * from steps, pace, and personal body metrics (weight, height, gender).
  */
 export function calculateStepMetrics(
   steps: number,
   weightKg: number,
   heightCm: number,
-  gender: 'male' | 'female'
-): { distanceKm: number; caloriesBurned: number } {
-  // Estimate stride length based on height and gender
-  const strideLengthM = gender === 'male'
-    ? heightCm * 0.415 / 100
-    : heightCm * 0.413 / 100;
-  
-  const distanceKm = Math.round(steps * strideLengthM / 10) / 100; // Round to 2 decimals
-  
-  // Calories: MET * weight(kg) * time(hours)
-  // Walking ~3.5 MET, but we estimate from distance and weight
-  const walkingMET = 3.5;
-  const timeHours = distanceKm / 5; // Assume 5 km/h walking speed
-  const caloriesBurned = Math.round(walkingMET * weightKg * timeHours);
-  
-  return { distanceKm, caloriesBurned };
+  gender: 'male' | 'female',
+  pace: StepPace = 'normal'
+): {
+  strideMeters: number;
+  distanceKm: number;
+  caloriesBurned: number;
+  estimatedMinutes: number;
+  durationSeconds: number;
+  moveMinutes: number;
+} {
+  const safeSteps = Math.max(0, Math.floor(steps));
+  const safeWeight = Math.max(30, weightKg);
+  const cfg = STEP_PACE_CONFIG[pace] ?? STEP_PACE_CONFIG.normal;
+  const baseStride = gender === 'male' ? (heightCm * 0.415) / 100 : (heightCm * 0.413) / 100;
+  const strideMeters = Math.round(baseStride * cfg.strideFactor * 100) / 100;
+  const distanceKm = Math.round(((safeSteps * strideMeters) / 1000) * 100) / 100;
+  const caloriesBurned = Math.round(distanceKm * safeWeight * cfg.kcalPerKgKm);
+  const estimatedMinutes = safeSteps > 0 ? Math.max(1, Math.round(safeSteps / cfg.stepsPerMin)) : 0;
+  const durationSeconds = estimatedMinutes * 60;
+  const moveMinutes = safeSteps > 0 ? Math.max(1, Math.round(estimatedMinutes * cfg.moveFactor)) : 0;
+
+  return {
+    strideMeters,
+    distanceKm,
+    caloriesBurned,
+    estimatedMinutes,
+    durationSeconds,
+    moveMinutes,
+  };
 }
