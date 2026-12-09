@@ -294,3 +294,54 @@ test('Incomplete/busy past days do not trigger false warnings today, and dailyGu
   assert.ok(emptyPastReport.dailyGuidancePrompt.promptText.includes('8,500 steps'));
 });
 
+test('Daily manual weight change after a Cult scan updates BMR, maintenance calories, and calorie target', () => {
+  const cultAt91 = {
+    id: 'cult-1',
+    analyzedAt: '2026-11-29T10:00:00Z',
+    summary: 'Cult report',
+    extractedMetrics: {
+      weightKg: 91.3,
+      bodyFatPercent: 25.6,
+      leanBodyMassKg: 67.9,
+    },
+    goalRoadmap: {
+      targetWeightKg: 75,
+      weightDeltaKg: -16.3,
+      estimatedWeeks: 33,
+      recommendedDailyCalories: 2297,
+      recommendedProteinG: 149,
+      recommendedCarbsG: 230,
+      recommendedFatG: 70,
+      recommendedDailySteps: 10000,
+      weeklyPaceKg: -0.5,
+    },
+    metricAssessments: [],
+    actionPlan: { nutritionTips: [], workoutFocus: [], recoveryAndHabits: [] },
+  };
+
+  const day1Entry: WeightEntry = {
+    id: 'w-91',
+    date: '2026-11-29',
+    weightKg: 91.3,
+    bodyFatPercent: 25.6,
+    leanBodyMassKg: 67.9,
+    source: 'cult_scale',
+  };
+  const comp91 = extractBodyComposition(day1Entry, cultAt91, 91.3);
+  const targets91 = calculateDailyTargets({ ...afzalProfile, currentWeightKg: 91.3 }, comp91);
+
+  // Next week user logs manual daily weight 90.0 kg (within 2.5 kg of Cult scan, no new LBM)
+  const day7Entry: WeightEntry = {
+    id: 'w-90',
+    date: '2026-12-06',
+    weightKg: 90.0,
+    source: 'manual',
+  };
+  const comp90 = extractBodyComposition(day7Entry, cultAt91, 90.0);
+  const targets90 = calculateDailyTargets({ ...afzalProfile, currentWeightKg: 90.0 }, comp90);
+
+  assert.ok(targets90.bmr < targets91.bmr);
+  assert.ok(targets90.maintenanceCalories < targets91.maintenanceCalories);
+  assert.ok(targets90.targetCalories < targets91.targetCalories);
+});
+

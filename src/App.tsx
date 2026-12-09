@@ -117,19 +117,21 @@ export default function App() {
 
   const latestBody = useMemo(() => {
     const sorted = [...store.state.weightEntries].sort((a, b) => a.date.localeCompare(b.date));
-    return sorted[sorted.length - 1];
-  }, [store.state.weightEntries]);
+    const onOrBefore = sorted.filter((w) => w.date <= selectedDate);
+    return onOrBefore[onOrBefore.length - 1] ?? sorted[sorted.length - 1];
+  }, [store.state.weightEntries, selectedDate]);
 
   const latestCult = store.state.cultAnalyses[0] ?? null;
+  const effectiveWeightKg = latestBody?.weightKg ?? store.state.profile.currentWeightKg;
 
   const bodyComp = useMemo(
-    () => extractBodyComposition(latestBody, latestCult, store.state.profile.currentWeightKg),
-    [latestBody, latestCult, store.state.profile.currentWeightKg]
+    () => extractBodyComposition(latestBody, latestCult, effectiveWeightKg),
+    [latestBody, latestCult, effectiveWeightKg]
   );
 
   // Live selected-date context for AfzyFIt AI Coach Chatbot
   const chatContext = useMemo(() => {
-    const profile = store.state.profile;
+    const profile = { ...store.state.profile, currentWeightKg: effectiveWeightKg };
     const targets = calculateDailyTargets(profile, bodyComp);
     const daySteps = store.state.stepsByDate[selectedDate]?.totalSteps ?? 0;
     const stepMetrics = calculateStepMetrics(

@@ -116,21 +116,34 @@ export function extractBodyComposition(
   const cultMatchesCurrent =
     !ext?.weightKg || !refWeight || Math.abs(ext.weightKg - refWeight) <= 2.5;
 
+  const cultWeightMatchesExactly =
+    !ext?.weightKg || !refWeight || Math.abs(ext.weightKg - refWeight) < 0.15;
+
   const bodyFatPercent =
     latestWeight?.bodyFatPercent ?? (cultMatchesCurrent ? ext?.bodyFatPercent : undefined);
   let leanBodyMassKg =
-    latestWeight?.leanBodyMassKg ?? (cultMatchesCurrent ? ext?.leanBodyMassKg : undefined);
+    latestWeight?.leanBodyMassKg ?? (cultWeightMatchesExactly ? ext?.leanBodyMassKg : undefined);
 
-  // If weight changed significantly since last LBM reading, scale LBM proportionally from bodyFatPercent if available
+  // When weight changes since the last Cult scan, scale LBM from bodyFatPercent or Cult LBM ratio
+  // so daily weight changes always update BMR, TDEE, and Daily Calorie Target.
   if (
+    !leanBodyMassKg &&
     bodyFatPercent !== undefined &&
     bodyFatPercent > 3 &&
     bodyFatPercent < 70 &&
     refWeight &&
-    refWeight > 20 &&
-    !leanBodyMassKg
+    refWeight > 20
   ) {
     leanBodyMassKg = round1(refWeight * (1 - bodyFatPercent / 100));
+  } else if (
+    !leanBodyMassKg &&
+    cultMatchesCurrent &&
+    ext?.leanBodyMassKg &&
+    ext?.weightKg &&
+    refWeight &&
+    refWeight > 20
+  ) {
+    leanBodyMassKg = round1(ext.leanBodyMassKg * (refWeight / ext.weightKg));
   }
 
   const muscleMassKg =

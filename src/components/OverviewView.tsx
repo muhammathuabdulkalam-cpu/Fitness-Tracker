@@ -112,18 +112,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [weightEntries]
   );
   const latestWeightEntry = sortedWeights[sortedWeights.length - 1];
+  const effectiveWeightEntry = useMemo(() => {
+    const onOrBefore = sortedWeights.filter((w) => w.date <= selectedDate);
+    return onOrBefore[onOrBefore.length - 1] ?? latestWeightEntry;
+  }, [sortedWeights, selectedDate, latestWeightEntry]);
   const latestCult = cultAnalyses[0] ?? null;
+  const latestWeightKg = effectiveWeightEntry?.weightKg ?? profile.currentWeightKg;
+  const effectiveProfile = useMemo(
+    () => (effectiveWeightEntry ? { ...profile, currentWeightKg: effectiveWeightEntry.weightKg } : profile),
+    [profile, effectiveWeightEntry]
+  );
 
   const bodyComp = useMemo(
-    () => extractBodyComposition(latestWeightEntry, latestCult, profile.currentWeightKg),
-    [latestWeightEntry, latestCult, profile.currentWeightKg]
+    () => extractBodyComposition(effectiveWeightEntry, latestCult, latestWeightKg),
+    [effectiveWeightEntry, latestCult, latestWeightKg]
   );
   const targets = useMemo(
-    () => calculateDailyTargets(profile, bodyComp),
-    [profile, bodyComp]
+    () => calculateDailyTargets(effectiveProfile, bodyComp),
+    [effectiveProfile, bodyComp]
   );
 
-  const latestWeightKg = latestWeightEntry?.weightKg ?? profile.currentWeightKg;
   const bmiInfo = calculateBMI(latestWeightKg, profile.heightCm);
 
   const dayStepsRecord = stepsByDate[selectedDate];
@@ -161,7 +169,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     () =>
       buildHealthMonitorReport({
         selectedDate,
-        profile,
+        profile: effectiveProfile,
         targets,
         bodyComp,
         foodLogs,
@@ -172,7 +180,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       }),
     [
       selectedDate,
-      profile,
+      effectiveProfile,
       targets,
       bodyComp,
       foodLogs,
