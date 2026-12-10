@@ -16,14 +16,22 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.records.RecordType
+import androidx.health.connect.client.request.ReadRecordsRequest
+import androidx.health.connect.client.request.TimeRangeFilter
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.charset.Charsets
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,15 +42,20 @@ class StepCounterService : Service(), SensorEventListener {
     private const val CHANNEL_ID = "afzyfit_step_tracking"
     private const val NOTIFICATION_ID = 7612
     private const val SYNC_INTERVAL_MS = 30 * 1000L
+    private const val HEALTH_CONNECT_SYNC_INTERVAL_MS = 60 * 1000L // Check Health Connect less frequently
   }
 
+  private val TAG = "StepCounterService"
   private val mainHandler = Handler(Looper.getMainLooper())
   private val network = Executors.newSingleThreadExecutor()
+  private val healthConnectExecutor = Executors.newSingleThreadExecutor()
   private val syncing = AtomicBoolean(false)
   private var sensorManager: SensorManager? = null
   private var registered = false
   private var lastNotificationSteps = -1
   private var lastNotificationAt = 0L
+  private var healthConnectAvailable = false
+  private var useHealthConnect = false
 
   private val syncLoop = object : Runnable {
     override fun run() {
@@ -51,9 +64,17 @@ class StepCounterService : Service(), SensorEventListener {
     }
   }
 
+  private val healthConnectSyncLoop = object : Runnable {
+    override fun run() {
+      mergeHealthConnectSteps()
+      mainHandler.postDelayed(this, HEALTH_CONNECT_SYNC_INTERVAL_MS)
+    }
+  }
+
   override fun onCreate() {
     super.onCreate()
     createNotificationChannel()
+    checkHealthConnectAvailability()
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -63,6 +84,7 @@ class StepCounterService : Service(), SensorEventListener {
         .putBoolean(StepTrackerPrefs.USER_PAUSED, true)
         .apply()
       mainHandler.removeCallbacks(syncLoop)
+      mainHandler.removeCallbacks(healthConnectSyncLoop)
       unregisterSensor()
       syncSteps(trackerActive = false)
       removeForegroundNotification()
@@ -74,12 +96,30 @@ class StepCounterService : Service(), SensorEventListener {
       stopSelf(startId)
       return START_NOT_STICKY
     }
+    useHealthConnect = StepTrackerPrefs.state(this).getBoolean(StepTrackerPrefs.USE_HEALTH_CONNECT, false)
     startTrackingNotification()
     registerSensor()
-    if (!registered) return START_NOT_STICKY
+    if (!registered && !healthConnectAvailable) return START_NOT_STICKY
     mainHandler.removeCallbacks(syncLoop)
     mainHandler.post(syncLoop)
+    if (healthConnectAvailable && useHealthConnect) {
+      mainHandler.removeCallbacks(healthConnectSyncLoop)
+      mainHandler.post(healthConnectSyncLoop)
+    }
     return START_STICKY
+  }
+
+  private fun checkHealthConnectAvailability() {
+    healthConnectExecutor.execute {
+      try {
+        HealthConnectClient.getOrCreate(this@StepCounterService)
+        healthConnectAvailable = true
+        Log.i(TAG, "Health Connect available - merging steps from Health Connect (like Google Fit)")
+      } catch (e: Exception) {
+        healthConnectAvailable = false
+        Log.w(TAG, "Health Connect not available: ${e.message}")
+      }
+    }
   }
 
   private fun registerSensor() {
@@ -88,12 +128,15 @@ class StepCounterService : Service(), SensorEventListener {
     val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
       ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
     if (stepSensor == null) {
-      StepTrackerPrefs.state(this).edit().putBoolean(StepTrackerPrefs.TRACKING_ENABLED, false).apply()
-      updateNotification("This phone does not provide a step sensor")
-      mainHandler.removeCallbacks(syncLoop)
-      syncSteps(trackerActive = false)
-      removeForegroundNotification()
-      stopSelf()
+      if (!healthConnectAvailable) {
+        StepTrackerPrefs.state(this).edit().putBoolean(StepTrackerPrefs.TRACKING_ENABLED, false).apply()
+        updateNotification("This phone does not provide a step sensor")
+        mainHandler.removeCallbacks(syncLoop)
+        mainHandler.removeCallbacks(healthConnectSyncLoop)
+        syncSteps(trackerActive = false)
+        removeForegroundNotification()
+        stopSelf()
+      }
       return
     }
 
@@ -109,6 +152,7 @@ class StepCounterService : Service(), SensorEventListener {
       StepTrackerPrefs.state(this).edit().putBoolean(StepTrackerPrefs.TRACKING_ENABLED, false).apply()
       updateNotification("Step sensor could not start")
       mainHandler.removeCallbacks(syncLoop)
+      mainHandler.removeCallbacks(healthConnectSyncLoop)
       syncSteps(trackerActive = false)
       removeForegroundNotification()
       stopSelf()
@@ -147,6 +191,40 @@ class StepCounterService : Service(), SensorEventListener {
   }
 
   override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+  private fun mergeHealthConnectSteps() {
+    if (!healthConnectAvailable || !useHealthConnect) return
+    healthConnectExecutor.execute {
+      try {
+        val client = HealthConnectClient.getOrCreate(this@StepCounterService)
+        val date = LocalDate.now().toString()
+        val startOfDay = LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant()
+        val endOfDay = startOfDay.plusDays(1).minusMillis(1)
+
+        val request = ReadRecordsRequest(
+          RecordType.STEPS,
+          TimeRangeFilter.between(startOfDay, endOfDay)
+        )
+        val response = client.readRecords(request)
+        var hcSteps = 0
+        for (record in response.records) {
+          hcSteps += record.totalStepsCount
+        }
+        hcSteps = hcSteps.coerceIn(0, 300000)
+
+        val state = StepTrackerPrefs.state(this@StepCounterService)
+        val sensorSteps = state.getInt("steps_$date", 0)
+        // Take the maximum of hardware sensor and Health Connect (Health Connect aggregates from all sources)
+        val mergedSteps = maxOf(sensorSteps, hcSteps)
+        if (mergedSteps != sensorSteps) {
+          state.edit().putInt("steps_$date", mergedSteps).apply()
+          Log.d(TAG, "Merged steps: sensor=$sensorSteps, healthConnect=$hcSteps, merged=$mergedSteps")
+        }
+      } catch (e: Exception) {
+        Log.w(TAG, "Health Connect merge failed: ${e.message}")
+      }
+    }
+  }
 
   private fun startTrackingNotification() {
     val notification = buildNotification("AfzyFit is counting your steps")
@@ -206,6 +284,7 @@ class StepCounterService : Service(), SensorEventListener {
         val apiKey = secure.getString(StepTrackerPrefs.API_KEY, null) ?: return@execute
         val syncUrl = secure.getString(StepTrackerPrefs.SYNC_URL, null) ?: return@execute
         val date = LocalDate.now().toString()
+        // Use merged steps (sensor + Health Connect)
         val steps = StepTrackerPrefs.state(this).getInt("steps_$date", 0)
         val idToken = refreshIdToken(apiKey, refreshToken)
         val payload = JSONObject()
@@ -263,8 +342,10 @@ class StepCounterService : Service(), SensorEventListener {
 
   override fun onDestroy() {
     mainHandler.removeCallbacks(syncLoop)
+    mainHandler.removeCallbacks(healthConnectSyncLoop)
     unregisterSensor()
     network.shutdown()
+    healthConnectExecutor.shutdown()
     if (!StepTrackerPrefs.state(this).getBoolean(StepTrackerPrefs.TRACKING_ENABLED, false)) {
       getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
