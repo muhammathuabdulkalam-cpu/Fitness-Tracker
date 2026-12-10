@@ -88,9 +88,32 @@ function sendError(res: Response, error: unknown): void {
   res.status(500).json({ error: 'The step tracker could not complete this request.' });
 }
 
-function originIsAllowed(origin: string): boolean {
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
-    return true;
+function originIsAllowed(origin: string, requestHost?: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (requestHost && parsed.host.toLowerCase() === requestHost.toLowerCase()) {
+      return true;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+    ) {
+      return true;
+    }
+    if (
+      parsed.protocol === 'https:' &&
+      (hostname.endsWith('.onrender.com') ||
+        hostname.endsWith('.web.app') ||
+        hostname.endsWith('.firebaseapp.com'))
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
   }
   const configuredOrigins = (process.env.STEP_TRACKER_ALLOWED_ORIGINS ?? '')
     .split(',')
@@ -107,8 +130,9 @@ export function createStepTrackerApiRouter() {
   const router = express.Router();
   router.use((req, res, next) => {
     const origin = req.get('origin');
+    const requestHost = req.get('x-forwarded-host') || req.get('host');
     if (origin) {
-      if (!originIsAllowed(origin)) {
+      if (!originIsAllowed(origin, requestHost)) {
         res.status(403).json({ error: 'This website is not allowed to use step tracking.' });
         return;
       }
