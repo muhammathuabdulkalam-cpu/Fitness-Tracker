@@ -7,6 +7,8 @@ public final class StepTrackerModule: Module {
   private var observerQuery: HKObserverQuery?
   private let stepsKey = "afzyfit.steps.today"
   private let enabledKey = "afzyfit.steps.enabled"
+  private let startedAtKey = "afzyfit.steps.startedAt"
+  private let stepsBeforeStartKey = "afzyfit.steps.beforeStart"
   private let pausedByUserKey = "afzyfit.steps.pausedByUser"
   private let configuredKey = "afzyfit.steps.configured"
   private let uidKey = "afzyfit.steps.uid"
@@ -19,9 +21,12 @@ public final class StepTrackerModule: Module {
     Name("StepTracker")
 
     OnCreate {
-      if UserDefaults.standard.bool(forKey: self.enabledKey) {
+      let defaults = UserDefaults.standard
+      if defaults.bool(forKey: self.enabledKey) && defaults.object(forKey: self.startedAtKey) is Date {
         self.registerBackgroundObserver()
-        self.refreshTodayAndSync(active: true)
+        self.refreshTodayAndSync()
+      } else {
+        defaults.set(false, forKey: self.enabledKey)
       }
     }
 
@@ -42,43 +47,51 @@ public final class StepTrackerModule: Module {
           return
         }
 
-        UserDefaults.standard.set(true, forKey: self.enabledKey)
-        UserDefaults.standard.set(false, forKey: self.pausedByUserKey)
-        UserDefaults.standard.set(true, forKey: self.configuredKey)
-        UserDefaults.standard.set(uid, forKey: self.uidKey)
-        UserDefaults.standard.set(apiKey, forKey: self.apiKey)
-        UserDefaults.standard.set(syncUrl, forKey: self.syncUrlKey)
-        self.saveRefreshToken(refreshToken)
-        let today = self.localDateString()
+        let defaults = UserDefaults.standard
+        let now = Date()
+        let today = self.localDateString(now)
         let countKey = "\(self.stepsKey).\(today)"
-        if UserDefaults.standard.object(forKey: countKey) == nil {
-          UserDefaults.standard.set(max(0, initialSteps), forKey: countKey)
-        }
+        let previousSteps = max(defaults.integer(forKey: countKey), date == today ? initialSteps : 0)
+        defaults.set(previousSteps, forKey: countKey)
+        defaults.set(previousSteps, forKey: self.stepsBeforeStartKey)
+        defaults.set(now, forKey: self.startedAtKey)
+        defaults.set(true, forKey: self.enabledKey)
+        defaults.set(false, forKey: self.pausedByUserKey)
+        defaults.set(true, forKey: self.configuredKey)
+        defaults.set(uid, forKey: self.uidKey)
+        defaults.set(apiKey, forKey: self.apiKey)
+        defaults.set(syncUrl, forKey: self.syncUrlKey)
+        self.saveRefreshToken(refreshToken)
         self.registerBackgroundObserver()
-        self.queryTodaySteps { count in
-          UserDefaults.standard.set(count, forKey: countKey)
-          self.syncSteps(count, date: today, active: true) { _ in
-            promise.resolve(self.status())
-          }
-        }
+        self.refreshTodayAndSync()
+        promise.resolve(self.status())
       }
     }
 
     AsyncFunction("stopTracking") { (promise: Promise) in
-      let date = self.localDateString()
+      let defaults = UserDefaults.standard
+      let end = Date()
+      let date = self.localDateString(end)
       let countKey = "\(self.stepsKey).\(date)"
-      let count = UserDefaults.standard.integer(forKey: countKey)
-      UserDefaults.standard.set(false, forKey: self.enabledKey)
-      UserDefaults.standard.set(true, forKey: self.pausedByUserKey)
+      let start = defaults.object(forKey: self.startedAtKey) as? Date
+      let previousSteps = defaults.integer(forKey: self.stepsBeforeStartKey)
+      defaults.set(false, forKey: self.enabledKey)
+      defaults.set(true, forKey: self.pausedByUserKey)
+      defaults.removeObject(forKey: self.startedAtKey)
       self.removeBackgroundObserver()
-      self.syncSteps(count, date: date, active: false) { _ in
-        if let stepType = HKObjectType.quantityType(forIdentifier: .stepCount) {
-          self.healthStore.disableBackgroundDelivery(for: stepType) { _, _ in
-            promise.resolve(true)
-          }
-        } else {
-          promise.resolve(true)
-        }
+      if let stepType = HKObjectType.quantityType(forIdentifier: .stepCount) {
+        self.healthStore.disableBackgroundDelivery(for: stepType) { _, _ in }
+      }
+      guard let start else {
+        self.syncSteps(defaults.integer(forKey: countKey), date: date, active: false) { _ in }
+        promise.resolve(true)
+        return
+      }
+      self.queryTrackedSteps(start: start, end: end, previousSteps: previousSteps) { count in
+        let finalCount = max(defaults.integer(forKey: countKey), count ?? 0)
+        defaults.set(finalCount, forKey: countKey)
+        self.syncSteps(finalCount, date: date, active: false) { _ in }
+        promise.resolve(true)
       }
     }
 
@@ -107,7 +120,7 @@ public final class StepTrackerModule: Module {
         completion()
         return
       }
-      self.refreshTodayAndSync(active: true) { _ in completion() }
+      self.refreshTodayAndSync(completion: completion)
     }
     observerQuery = query
     healthStore.execute(query)
@@ -121,24 +134,42 @@ public final class StepTrackerModule: Module {
     }
   }
 
-  private func refreshTodayAndSync(active: Bool, completion: ((Int) -> Void)? = nil) {
-    let date = localDateString()
-    queryTodaySteps { count in
-      UserDefaults.standard.set(count, forKey: "\(self.stepsKey).\(date)")
-      self.syncSteps(count, date: date, active: active) { _ in completion?(count) }
+  private func refreshTodayAndSync(completion: (() -> Void)? = nil) {
+    let defaults = UserDefaults.standard
+    guard defaults.bool(forKey: enabledKey), let start = defaults.object(forKey: startedAtKey) as? Date else {
+      completion?()
+      return
+    }
+    let end = Date()
+    let date = localDateString(end)
+    let countKey = "\(stepsKey).\(date)"
+    let previousSteps = defaults.integer(forKey: stepsBeforeStartKey)
+    queryTrackedSteps(start: start, end: end, previousSteps: previousSteps) { count in
+      guard defaults.bool(forKey: self.enabledKey), defaults.object(forKey: self.startedAtKey) as? Date == start else {
+        completion?()
+        return
+      }
+      let total = max(defaults.integer(forKey: countKey), count ?? 0)
+      defaults.set(total, forKey: countKey)
+      self.syncSteps(total, date: date, active: true) { _ in completion?() }
     }
   }
 
-  private func queryTodaySteps(completion: @escaping (Int) -> Void) {
+  private func queryTrackedSteps(start: Date, end: Date, previousSteps: Int, completion: @escaping (Int?) -> Void) {
     guard let stepType = HKObjectType.quantityType(forIdentifier: .stepCount) else {
-      completion(0)
+      completion(nil)
       return
     }
-    let startOfDay = Calendar.current.startOfDay(for: Date())
-    let predicate = HKQuery.predicateForSamples(withStart: startOfDay, end: Date(), options: .strictStartDate)
-    let query = HKStatisticsQuery(quantityType: stepType, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, statistics, _ in
+    let startOfDay = Calendar.current.startOfDay(for: end)
+    let carriedSteps = start >= startOfDay ? previousSteps : 0
+    let predicate = HKQuery.predicateForSamples(withStart: max(start, startOfDay), end: end, options: [.strictStartDate, .strictEndDate])
+    let query = HKStatisticsQuery(quantityType: stepType, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, statistics, error in
+      guard error == nil else {
+        completion(nil)
+        return
+      }
       let count = Int(statistics?.sumQuantity()?.doubleValue(for: .count()).rounded() ?? 0)
-      completion(max(0, min(300000, count)))
+      completion(max(0, min(300000, carriedSteps + count)))
     }
     healthStore.execute(query)
   }
@@ -167,7 +198,7 @@ public final class StepTrackerModule: Module {
       if let nextRefreshToken = tokenResponse["refresh_token"] as? String {
         self.saveRefreshToken(nextRefreshToken)
       }
-      guard let url = URL(string: syncUrl) else {
+      guard UserDefaults.standard.bool(forKey: self.enabledKey) == active, let url = URL(string: syncUrl) else {
         completion(false)
         return
       }
@@ -184,12 +215,12 @@ public final class StepTrackerModule: Module {
     }.resume()
   }
 
-  private func localDateString() -> String {
+  private func localDateString(_ date: Date = Date()) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = .current
     formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: Date())
+    return formatter.string(from: date)
   }
 
   private func saveRefreshToken(_ token: String) {

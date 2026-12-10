@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   SafeAreaView,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Alert,
   Platform,
   TextInput,
@@ -137,7 +138,8 @@ async function requestStepPermissions(): Promise<boolean> {
   }
   if (permissions.length === 0) return true;
   const result = await PermissionsAndroid.requestMultiple(permissions as never[]);
-  return permissions.every((p) => result[p as keyof typeof result] === PermissionsAndroid.RESULTS.GRANTED);
+  return Number(Platform.Version) < 29 ||
+    result[PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION] === PermissionsAndroid.RESULTS.GRANTED;
 }
 
 export function StepTrackerScreen() {
@@ -150,6 +152,7 @@ export function StepTrackerScreen() {
   const [trackingBusy, setTrackingBusy] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
+  const profileRef = useRef(DEFAULT_PROFILE);
   const [stepsByDate, setStepsByDate] = useState<Record<string, DailyStepsRecord>>({});
   const [selectedDate, setSelectedDate] = useState(formatLocalDateISO());
 
@@ -179,6 +182,7 @@ export function StepTrackerScreen() {
   }, []);
 
   const saveProfileLocal = useCallback(async (next: UserProfile) => {
+    profileRef.current = next;
     setProfile(next);
     setDraftWeight(String(next.currentWeightKg));
     setDraftHeight(String(next.heightCm));
@@ -235,7 +239,7 @@ export function StepTrackerScreen() {
         const setup = await stepTrackerRequest<StepTrackerSetup>('setup', { date: todayISO }, token);
 
         const nextProfile: UserProfile = {
-          ...profile,
+          ...profileRef.current,
           currentWeightKg: Math.max(30, Number(setup.currentWeightKg) || 70),
           heightCm: Math.max(80, Number(setup.heightCm) || 170),
           gender: setup.gender === 'female' ? 'female' : 'male',
@@ -264,7 +268,7 @@ export function StepTrackerScreen() {
         return null;
       }
     },
-    [profile, saveProfileLocal, saveStepsLocal, todayISO]
+    [saveProfileLocal, saveStepsLocal, todayISO]
   );
 
   // Real-time Firestore listener for ALL day-wise step records (Web <-> Mobile live sync)
@@ -304,16 +308,18 @@ export function StepTrackerScreen() {
       setMessage(null);
       try {
         if (Platform.OS === 'web') {
-          setMessage('Synced with AfzyFit Web. Install the Android APK to run the persistent notification-bar pedometer.');
+          setMessage('Open Steps in AfzyFit for browser tracking, or use the installed phone app for background tracking.');
           return;
         }
+        const current = StepTrackerNative.getStatus();
+        if (!current.sensorAvailable) throw new Error('Step data is unavailable on this device.');
         const granted = await requestStepPermissions();
         if (!granted) {
-          throw new Error('Allow Physical Activity & Notifications so the step counter stays active in the notification bar.');
+          throw new Error('Allow Physical Activity access to count steps.');
         }
 
         const setup = await syncFromWeb(activeUser);
-        const startFromSteps = Math.max(0, Number(setup?.initialSteps) || 0);
+        const startFromSteps = Math.max(0, current.steps, Number(setup?.initialSteps) || 0);
 
         const nextStatus = await StepTrackerNative.startTracking(
           activeUser.uid,
@@ -327,7 +333,7 @@ export function StepTrackerScreen() {
         if (!nextStatus.sensorAvailable) {
           throw new Error('This device does not expose a hardware step sensor.');
         }
-        setMessage(`Notification-bar tracking ON — continuing from ${startFromSteps.toLocaleString()} steps.`);
+        setMessage('Step tracking started.');
       } catch (err) {
         setMessage(err instanceof Error ? err.message : 'Could not start background tracking.');
       } finally {
@@ -338,51 +344,22 @@ export function StepTrackerScreen() {
   );
 
   const stopBackgroundTracking = useCallback(async () => {
-    if (!user) return;
     setTrackingBusy(true);
     try {
-      const currentMobileSteps = nativeStatus?.steps ?? stepsByDate[todayISO]?.mobileSteps ?? 0;
-      await stepTrackerRequest(
-        'sync',
-        {
-          date: nativeStatus?.date || todayISO,
-          steps: currentMobileSteps,
-          trackerActive: false,
-        },
-        await user.getIdToken()
-      );
       await StepTrackerNative.stopTracking();
       refreshNativeStatus();
-      setMessage('Background step tracking paused manually.');
+      setMessage('Step tracking stopped.');
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not stop tracking.');
     } finally {
       setTrackingBusy(false);
     }
-  }, [nativeStatus, refreshNativeStatus, stepsByDate, todayISO, user]);
+  }, [refreshNativeStatus]);
 
-  // Auto-resume / keep synced when paired & app returns to foreground
   useEffect(() => {
     if (!user) return;
-    let cancelled = false;
-
-    const init = async () => {
-      await syncFromWeb(user);
-      if (Platform.OS !== 'web') {
-        try {
-          const st = StepTrackerNative.getStatus();
-          if (!cancelled) setNativeStatus(st);
-          // Pedometer / Step Go behavior: keep running unless user manually paused
-          if (!st.configured || (!st.tracking && !st.pausedByUser)) {
-            await startBackgroundTracking(user);
-          }
-        } catch {
-          refreshNativeStatus();
-        }
-      }
-    };
-
-    void init();
+    refreshNativeStatus();
+    void syncFromWeb(user);
     const poll = setInterval(() => {
       refreshNativeStatus();
     }, 10_000);
@@ -395,11 +372,10 @@ export function StepTrackerScreen() {
     });
 
     return () => {
-      cancelled = true;
       clearInterval(poll);
       sub.remove();
     };
-  }, [user, refreshNativeStatus, startBackgroundTracking, syncFromWeb]);
+  }, [user, refreshNativeStatus, syncFromWeb]);
 
   const handlePairWithWeb = async () => {
     const normalized = pairCodeInput.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
@@ -776,7 +752,7 @@ export function StepTrackerScreen() {
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
-              <Text style={styles.legendText}>Phone: {activeMobileSteps.toLocaleString()}</Text>
+                <Text style={styles.legendText}>Phone: {activeMobileSteps.toLocaleString()}</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
@@ -787,7 +763,7 @@ export function StepTrackerScreen() {
           <View style={styles.metricsGrid}>
             <MetricTile label="Distance" value={`${dayMetrics.distanceKm} km`} accent="#F4F4F5" />
             <MetricTile label="Step Burn" value={`${dayMetrics.caloriesBurned} kcal`} accent="#FCA5A5" />
-            <MetricTile label="Manual Steps" value={sessionStepsSum.toLocaleString()} accent="#6EE7B7" />
+            <MetricTile label="Browser & Manual" value={sessionStepsSum.toLocaleString()} accent="#6EE7B7" />
             <MetricTile
               label="Remaining"
               value={`${Math.max(0, profile.dailyStepGoal - totalSteps).toLocaleString()}`}
@@ -796,40 +772,31 @@ export function StepTrackerScreen() {
           </View>
         </View>
 
-        {/* Persistent Notification-Bar Background Tracking Switch */}
         {user && (
           <View style={styles.card}>
             <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>Always-On Pedometer</Text>
-              <Text style={styles.cardSub}>{isTrackingOn ? 'Running in notification bar' : 'Off'}</Text>
+              <Text style={styles.cardTitle}>Phone step counter</Text>
+              <Text style={styles.cardSub}>{isTrackingOn ? 'Tracking' : 'Off'}</Text>
             </View>
             <Text style={styles.cardSub}>
-              Once turned ON, your phone counts steps continuously in the notification bar (even when the screen is off) and continues from {activeMobileSteps.toLocaleString()} steps until you switch it OFF manually.
+              {Platform.OS === 'android'
+                ? 'Tap Start to count steps even when your screen is off.'
+                : Platform.OS === 'ios' ? 'Tap Start to sync steps from Apple Health until you stop tracking.'
+                : 'Use the Steps section in AfzyFit to count steps while the page is open.'}
             </Text>
 
-            {!isTrackingOn ? (
-              <TouchableOpacity
-                style={styles.primaryBtn}
+            {Platform.OS !== 'web' ? (
+              <Pressable
+                accessibilityRole="button"
+                style={isTrackingOn ? styles.stopBtn : styles.primaryBtn}
                 disabled={trackingBusy}
-                onPress={() => void startBackgroundTracking(user)}
-                activeOpacity={0.85}
+                onPress={isTrackingOn ? () => void stopBackgroundTracking() : () => void startBackgroundTracking(user)}
               >
-                <Text style={styles.primaryBtnText}>
-                  {trackingBusy ? 'Starting…' : 'Turn ON Notification-Bar Tracking'}
+                <Text style={isTrackingOn ? styles.stopBtnText : styles.primaryBtnText}>
+                  {isTrackingOn ? (trackingBusy ? 'Stopping…' : 'Stop tracking') : (trackingBusy ? 'Starting…' : 'Start tracking')}
                 </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={styles.stopBtn}
-                disabled={trackingBusy}
-                onPress={() => void stopBackgroundTracking()}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.stopBtnText}>
-                  {trackingBusy ? 'Stopping…' : 'Turn OFF Tracking Manually'}
-                </Text>
-              </TouchableOpacity>
-            )}
+              </Pressable>
+            ) : null}
 
             {message && <Text style={styles.statusMessage}>{message}</Text>}
           </View>

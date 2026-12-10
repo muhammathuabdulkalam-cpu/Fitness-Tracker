@@ -15,9 +15,14 @@ export async function readApiResponse<T>(response: Response, featureName: string
 
   const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
   if (!response.ok) {
-    throw new Error(
-      typeof data.error === 'string' ? data.error : `${featureName} failed (${response.status}).`
-    );
+    const message = typeof data.error === 'string' ? data.error : `${featureName} failed (${response.status}).`;
+    if (message.startsWith('AI analysis failed:')) {
+      if (response.status === 503 || /"code"\s*:\s*503\b|"status"\s*:\s*"UNAVAILABLE"/.test(message)) {
+        throw new Error('The AI service is temporarily busy. Please try again in a moment.');
+      }
+      throw new Error(`${featureName} failed. Please try again.`);
+    }
+    throw new Error(message);
   }
 
   return payload as T;

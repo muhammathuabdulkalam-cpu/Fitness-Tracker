@@ -4,6 +4,7 @@ import { ExternalLink, MessageSquare, Send, Sparkles, Trash2, X } from 'lucide-r
 import type { ChatMessage, UserProfile, WeightEntry } from '../types/fitness';
 import { AfzyFitLogo } from './AfzyFitLogo';
 import { readApiResponse } from '../utils/apiResponse';
+import { formatCoachReply } from '../utils/coachReply';
 
 interface FitnessChatbotProps {
   profile: UserProfile;
@@ -218,7 +219,7 @@ export const FitnessChatbot: React.FC<FitnessChatbotProps> = ({
                             : 'bg-[#18181E] border border-white/[0.08] text-zinc-100 rounded-bl-md'
                         }`}
                       >
-                        {msg.text}
+                        {isUser || msg.id === 'welcome' ? msg.text : formatCoachReply(msg.text)}
                       </div>
 
                       {!isUser && msg.sources && msg.sources.length > 0 && (

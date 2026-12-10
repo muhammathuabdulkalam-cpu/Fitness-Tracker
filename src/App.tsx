@@ -414,6 +414,7 @@ export default function App() {
             {hasVisitedSteps && (
               <div hidden={activeTab !== 'steps'} aria-hidden={activeTab !== 'steps'}>
                 <StepCounterView
+                  accountId={store.user.uid}
                   selectedDate={selectedDate}
                   profile={store.state.profile}
                   stepsByDate={store.state.stepsByDate}

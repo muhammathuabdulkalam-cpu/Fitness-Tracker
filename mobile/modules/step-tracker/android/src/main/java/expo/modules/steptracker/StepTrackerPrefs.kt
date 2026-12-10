@@ -9,6 +9,7 @@ internal object StepTrackerPrefs {
   private const val SECURE_PREFS = "afzyfit_step_tracker_secure"
   const val STATE_PREFS = "afzyfit_step_tracker_state"
   const val TRACKING_ENABLED = "tracking_enabled"
+  const val LAST_SENSOR_COUNTER = "last_sensor_counter"
   const val USER_PAUSED = "user_paused"
   const val UID = "uid"
   const val REFRESH_TOKEN = "refresh_token"

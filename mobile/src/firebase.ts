@@ -36,5 +36,5 @@ export const auth: Auth = Platform.OS === 'web'
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const appConfig = {
   ...firebaseConfig,
-  stepTrackerApiUrl: stepTrackerApiUrl || 'https://strideforge.onrender.com/api/step-tracker',
+  stepTrackerApiUrl: stepTrackerApiUrl || 'https://fitness-tracker-8uda.onrender.com/api/step-tracker',
 };

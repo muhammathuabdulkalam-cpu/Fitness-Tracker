@@ -12,7 +12,8 @@ import {
 } from 'recharts';
 import { Activity, Check, Copy, Download, Link2, Plus, Smartphone, Trash2 } from 'lucide-react';
 import type { DailyStepsRecord, StepPace, StepSession, UserProfile } from '../types/fitness';
-import { calculateStepMetrics, getRecentDates } from '../utils/fitnessMath';
+import { calculateStepMetrics, formatDateISO, getRecentDates } from '../utils/fitnessMath';
+import { BrowserStepTracker } from './BrowserStepTracker';
 
 const PACE_OPTIONS: Array<{ id: StepPace; label: string; sub: string }> = [
   { id: 'slow', label: 'Slow', sub: '~80 spm' },
@@ -21,6 +22,7 @@ const PACE_OPTIONS: Array<{ id: StepPace; label: string; sub: string }> = [
 ];
 
 interface StepCounterViewProps {
+  accountId: string;
   selectedDate: string;
   profile: UserProfile;
   stepsByDate: Record<string, DailyStepsRecord>;
@@ -35,15 +37,8 @@ const STEP_TRACKER_DOWNLOAD_URL =
   'https://github.com/muhammathuabdulkalam-cpu/Fitness-Tracker/releases/latest/download/afzyfit-step-tracker.apk';
 const TRACKER_FRESH_MS = 2 * 60 * 60 * 1000;
 
-function getLocalDate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 export const StepCounterView: React.FC<StepCounterViewProps> = ({
+  accountId,
   selectedDate,
   profile,
   stepsByDate,
@@ -61,7 +56,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
   const [savingManual, setSavingManual] = useState(false);
 
   const dayRecord = stepsByDate[selectedDate] ?? { date: selectedDate, totalSteps: 0, sessions: [] };
-  const today = getLocalDate();
+  const today = formatDateISO(new Date());
   const lastSyncMs = dayRecord.lastDeviceSyncAt ? Date.parse(dayRecord.lastDeviceSyncAt) : 0;
   const trackerIsFresh = selectedDate === today && dayRecord.trackerActive === true &&
     Number.isFinite(lastSyncMs) && Date.now() - lastSyncMs < TRACKER_FRESH_MS;
@@ -191,7 +186,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-xs text-zinc-400">Steps today</span>
+                <span className="text-xs text-zinc-400">{selectedDate === today ? 'Steps today' : 'Steps'}</span>
                 <span className="text-3xl font-bold font-mono tabular-nums text-white" data-testid="step-counter-total">
                   {totalSteps.toLocaleString()}
                 </span>
@@ -202,7 +197,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
               <Metric label="Distance" value={`${metrics.distanceKm} km`} />
               <Metric label="Step Calories" value={`${metrics.caloriesBurned} kcal`} />
               <Metric label="Phone Steps" value={(dayRecord.mobileSteps ?? 0).toLocaleString()} />
-              <Metric label="Manual Steps" value={Math.max(0, totalSteps - (dayRecord.mobileSteps ?? 0)).toLocaleString()} />
+              <Metric label="Browser & manual" value={Math.max(0, totalSteps - (dayRecord.mobileSteps ?? 0)).toLocaleString()} />
             </div>
           </div>
 
@@ -216,7 +211,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
                 : 'Tracking is off or has not synced recently.'}
             </p>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-              Install the companion app once and pair it below. Your phone counts steps in the background; this page only shows the synced total.
+              Pair the companion app and tap Start in the app to count steps when the website is closed.
             </p>
             {!trackerIsFresh && (
               <button
@@ -255,6 +250,16 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
         </div>
 
         {message && <p role="status" className="mt-4 text-sm text-zinc-200 bg-[#18181E] border border-white/10 rounded-xl px-3 py-2">{message}</p>}
+
+        <BrowserStepTracker
+          key={accountId}
+          accountId={accountId}
+          visible={isVisible}
+          selectedDate={selectedDate}
+          phoneTracking={trackerIsFresh}
+          profile={profile}
+          onSave={onAddSession}
+        />
 
         {canAddManually && (
           <div className="mt-5 rounded-2xl border border-white/[0.07] bg-[#18181E] p-4 sm:p-5">
@@ -333,10 +338,10 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
         </section>
 
         <section className="lg:col-span-6 bg-[#121216] border border-white/[0.08] rounded-3xl p-5 sm:p-6">
-          <h3 className="text-base font-semibold text-white">Manual Entries · {selectedDate}</h3>
+          <h3 className="text-base font-semibold text-white">Step entries · {selectedDate}</h3>
           <p className="text-xs text-zinc-400 mt-0.5">{dayRecord.sessions.length} entries · {totalSteps.toLocaleString()} total steps</p>
           {dayRecord.sessions.length === 0 ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Phone steps appear here as a daily total. No manual entries saved.</p>
+            <p className="py-8 text-center text-sm text-zinc-500">No browser or manual walks saved.</p>
           ) : (
             <div className="mt-2 divide-y divide-white/[0.06]">
               {dayRecord.sessions.map((session) => (
@@ -344,6 +349,7 @@ export const StepCounterView: React.FC<StepCounterViewProps> = ({
                   <div>
                     <p className="text-sm font-semibold font-mono tabular-nums text-white">{session.steps.toLocaleString()} steps</p>
                     <p className="text-xs text-zinc-400 font-mono tabular-nums mt-0.5">
+                      {session.source === 'sensor' ? 'Browser · ' : ''}
                       {session.pace ? `${session.pace.charAt(0).toUpperCase() + session.pace.slice(1)} · ` : ''}
                       {session.distanceKm} km · {session.caloriesBurned} kcal · ~{Math.max(1, Math.round(session.durationSeconds / 60))} min
                     </p>

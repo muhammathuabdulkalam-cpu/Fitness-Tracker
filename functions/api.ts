@@ -5,16 +5,63 @@ import { buildDeterministicCultInsights, computeAuthoritativeRoadmap } from './n
 
 const PRIMARY_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_OPENROUTER_MODEL = 'meta/muse-ember-1.1:free';
 const REQUEST_TIMEOUT_MS = 22000;
 
-type ProviderName = 'ollama' | 'groq' | 'openrouter' | 'huggingface' | 'openai-compat' | 'gemini';
+// Common Indian food portion sanity checks (grams per typical serving)
+const INDIAN_FOOD_PORTION_LIMITS: Record<string, { typicalG: number; maxReasonableG: number }> = {
+  'coconut chutney': { typicalG: 30, maxReasonableG: 80 },
+  'coconut chutney (south indian)': { typicalG: 30, maxReasonableG: 80 },
+  'tomato chutney': { typicalG: 30, maxReasonableG: 80 },
+  'mint chutney': { typicalG: 20, maxReasonableG: 60 },
+  'coriander chutney': { typicalG: 20, maxReasonableG: 60 },
+  'peanut chutney': { typicalG: 25, maxReasonableG: 70 },
+  'gunpowder (podi)': { typicalG: 10, maxReasonableG: 30 },
+  'idli': { typicalG: 60, maxReasonableG: 120 },
+  'dosa': { typicalG: 80, maxReasonableG: 180 },
+  'masala dosa': { typicalG: 150, maxReasonableG: 250 },
+  'vada': { typicalG: 50, maxReasonableG: 100 },
+  'medu vada': { typicalG: 50, maxReasonableG: 100 },
+  'sambar': { typicalG: 150, maxReasonableG: 300 },
+  'rasam': { typicalG: 120, maxReasonableG: 250 },
+  'curd rice': { typicalG: 200, maxReasonableG: 350 },
+  'lemon rice': { typicalG: 180, maxReasonableG: 300 },
+  'tamarind rice': { typicalG: 180, maxReasonableG: 300 },
+  'bisi bele bath': { typicalG: 200, maxReasonableG: 350 },
+  'pongal': { typicalG: 180, maxReasonableG: 300 },
+  'upma': { typicalG: 150, maxReasonableG: 250 },
+  'rava upma': { typicalG: 150, maxReasonableG: 250 },
+  'poori': { typicalG: 40, maxReasonableG: 80 },
+  'chapati': { typicalG: 35, maxReasonableG: 60 },
+  'roti': { typicalG: 35, maxReasonableG: 60 },
+  'paratha': { typicalG: 80, maxReasonableG: 150 },
+  'aloo paratha': { typicalG: 120, maxReasonableG: 200 },
+  'dal': { typicalG: 120, maxReasonableG: 250 },
+  'dal tadka': { typicalG: 120, maxReasonableG: 250 },
+  'dal makhani': { typicalG: 150, maxReasonableG: 250 },
+  'rajma': { typicalG: 150, maxReasonableG: 250 },
+  'chole': { typicalG: 150, maxReasonableG: 250 },
+  'biryani': { typicalG: 300, maxReasonableG: 500 },
+  'pulao': { typicalG: 200, maxReasonableG: 350 },
+  'fried rice': { typicalG: 200, maxReasonableG: 350 },
+  'curd': { typicalG: 100, maxReasonableG: 200 },
+  'yogurt': { typicalG: 100, maxReasonableG: 200 },
+  'buttermilk': { typicalG: 200, maxReasonableG: 400 },
+  'lassi': { typicalG: 200, maxReasonableG: 400 },
+  'ghee': { typicalG: 5, maxReasonableG: 20 },
+  'pickle': { typicalG: 10, maxReasonableG: 30 },
+  'papad': { typicalG: 10, maxReasonableG: 25 },
+};
+
+type ProviderName = 'ollama' | 'groq' | 'cloudflare' | 'openrouter' | 'huggingface' | 'openai-compat' | 'gemini';
 
 interface OpenAICompatConfig {
   provider: Exclude<ProviderName, 'ollama' | 'gemini'>;
   baseUrl: string;
   apiKey: string;
   textModel: string;
-  visionModel: string;
+  visionModel?: string;
+  pdfModel?: string;
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -64,8 +111,20 @@ function getOpenAICompatConfigs(): OpenAICompatConfig[] {
       provider: 'groq',
       baseUrl: 'https://api.groq.com/openai/v1',
       apiKey: process.env.GROQ_API_KEY.trim(),
-      textModel: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
-      visionModel: (process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct').trim(),
+      textModel: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b',
+      visionModel: process.env.GROQ_VISION_MODEL?.trim(),
+    });
+  }
+
+  const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const cloudflareToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  if (cloudflareAccountId && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareToken) {
+    configs.push({
+      provider: 'cloudflare',
+      baseUrl: `https://api.cloudflare.com/client/v4/accounts/${cloudflareAccountId}/ai/v1`,
+      apiKey: cloudflareToken,
+      textModel: '@cf/openai/gpt-oss-20b',
+      visionModel: '@cf/mistralai/mistral-small-3.1-24b-instruct',
     });
   }
 
@@ -74,8 +133,9 @@ function getOpenAICompatConfigs(): OpenAICompatConfig[] {
       provider: 'openrouter',
       baseUrl: 'https://openrouter.ai/api/v1',
       apiKey: process.env.OPENROUTER_API_KEY.trim(),
-      textModel: (process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct:free').trim(),
-      visionModel: (process.env.OPENROUTER_VISION_MODEL || 'qwen/qwen2.5-vl-72b-instruct').trim(),
+      textModel: process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL,
+      visionModel: process.env.OPENROUTER_VISION_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL,
+      pdfModel: DEFAULT_OPENROUTER_MODEL,
     });
   }
 
@@ -196,19 +256,24 @@ async function callOllamaGenerate(opts: {
 
 async function callOpenAICompatGenerate(
   cfg: OpenAICompatConfig,
+  model: string,
   opts: {
     prompt: string;
     systemInstruction?: string;
     history?: Array<{ role: 'user' | 'model'; text: string }>;
     imageBase64?: string;
     imageMime?: string;
+    pdfBase64?: string;
     jsonMode?: boolean;
   }
 ): Promise<{ text: string; modelUsed: string; provider: ProviderName }> {
-  const model = opts.imageBase64 ? cfg.visionModel : cfg.textModel;
   const messages: Array<{
     role: 'system' | 'user' | 'assistant';
-    content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    content: string | Array<
+      | { type: 'text'; text: string }
+      | { type: 'image_url'; image_url: { url: string } }
+      | { type: 'file'; file: { filename: string; file_data: string } }
+    >;
   }> = [];
 
   if (opts.systemInstruction) {
@@ -223,7 +288,18 @@ async function callOpenAICompatGenerate(
     }
   }
 
-  if (opts.imageBase64) {
+  if (opts.pdfBase64) {
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: opts.prompt },
+        {
+          type: 'file',
+          file: { filename: 'report.pdf', file_data: `data:application/pdf;base64,${opts.pdfBase64}` },
+        },
+      ],
+    });
+  } else if (opts.imageBase64) {
     const mime = opts.imageMime || 'image/jpeg';
     messages.push({
       role: 'user',
@@ -236,6 +312,7 @@ async function callOpenAICompatGenerate(
     messages.push({ role: 'user', content: opts.prompt });
   }
 
+  const cloudflareImage = cfg.provider === 'cloudflare' && Boolean(opts.imageBase64);
   const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -247,19 +324,27 @@ async function callOpenAICompatGenerate(
       model,
       messages,
       temperature: opts.jsonMode ? 0.2 : 0.6,
-      ...(opts.jsonMode && !opts.imageBase64 ? { response_format: { type: 'json_object' } } : {}),
+      ...(cloudflareImage ? { max_tokens: 2200 } : {}),
+      ...(opts.jsonMode && !opts.pdfBase64 && (!opts.imageBase64 || cloudflareImage)
+        ? { response_format: { type: 'json_object' } }
+        : {}),
+      ...(opts.pdfBase64 ? { plugins: [{ id: 'file-parser', pdf: { engine: 'cloudflare-ai' } }] } : {}),
     }),
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`${cfg.provider} (${res.status}): ${body.slice(0, 200)}`);
+    await res.body?.cancel().catch(() => undefined);
+    throw Object.assign(new Error(`${cfg.provider} returned HTTP ${res.status}.`), { status: res.status });
   }
 
   const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
   };
-  const text = (data.choices?.[0]?.message?.content ?? '').trim();
+  const choice = data.choices?.[0];
+  if (opts.imageBase64 && choice?.finish_reason === 'length') {
+    throw new Error(`${cfg.provider} returned an incomplete image analysis.`);
+  }
+  const text = (choice?.message?.content ?? '').trim();
   if (!text) throw new Error(`${cfg.provider} returned an empty response.`);
   return { text, modelUsed: model, provider: cfg.provider };
 }
@@ -296,10 +381,9 @@ function extractGroundingSources(response: {
 }
 
 /**
- * Unified AI runner across:
- * 1. Ollama (if OLLAMA_BASE_URL is set, for non-PDF inputs)
- * 2. Open-source OpenAI-compatible providers (Groq / OpenRouter / HuggingFace / custom)
- * 3. Fast Gemini (`gemini-3.1-flash-lite` primary, `gemini-3.8-flash` fallback) with timeout & 504 retry
+ * Unified AI runner across providers.
+ * For food analysis: Gemini FIRST (best for Indian food), then others as fallback.
+ * For other tasks: Ollama -> OpenAI-compat -> Gemini.
  */
 async function runUnifiedAI(opts: {
   prompt: string;
@@ -309,13 +393,95 @@ async function runUnifiedAI(opts: {
   jsonMode?: boolean;
   wantsSearch?: boolean;
   geminiSchema?: Record<string, unknown>;
+  preferGeminiFirst?: boolean; // New option to prioritize Gemini
+  temperature?: number; // Custom temperature for more deterministic outputs
 }): Promise<{ text: string; sources: GroundingSource[]; modelUsed: string; provider: ProviderName }> {
-  const errors: string[] = [];
+  let providerError: unknown;
   const isPdf = opts.inlineData?.mimeType === 'application/pdf';
+  const pdfBase64 = isPdf ? opts.inlineData?.data : undefined;
   const imageBase64 = !isPdf ? opts.inlineData?.data : undefined;
   const imageMime = !isPdf ? opts.inlineData?.mimeType : undefined;
+  const preferGemini = opts.preferGeminiFirst ?? false;
 
-  // 1. Try Ollama if configured (text + images)
+  // 1. Try Gemini FIRST if preferGeminiFirst is true (e.g., for food analysis)
+  if (preferGemini) {
+    const ai = getGeminiClient();
+    if (ai) {
+      const searchEnabled = Boolean(opts.wantsSearch) && process.env.GEMINI_SEARCH_ENABLED === 'true';
+      const attempts: Array<{ model: string; useSearch: boolean; delayMs: number }> = searchEnabled
+        ? [
+            { model: PRIMARY_GEMINI_MODEL, useSearch: true, delayMs: 0 },
+            { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
+            { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
+          ]
+        : [
+            { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
+            { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
+            { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 700 },
+          ];
+
+      let lastGeminiErr: unknown;
+      for (const attempt of attempts) {
+        if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+        try {
+          let response;
+          if (opts.history && !opts.inlineData) {
+            const chat = ai.chats.create({
+              model: attempt.model,
+              history: opts.history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })),
+              config: {
+                ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+                ...(attempt.useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+              },
+            });
+            response = await chat.sendMessage({ message: opts.prompt });
+          } else {
+            const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+            if (opts.inlineData) {
+              parts.push({ inlineData: opts.inlineData });
+            }
+            parts.push({ text: opts.prompt });
+            const temperature = opts.temperature ?? (opts.jsonMode ? 0.2 : 0.6);
+            response = await ai.models.generateContent({
+              model: attempt.model,
+              contents: { parts },
+              config: {
+                ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+                temperature,
+                ...(attempt.useSearch
+                  ? { tools: [{ googleSearch: {} }] }
+                  : opts.jsonMode
+                  ? {
+                      responseMimeType: 'application/json',
+                      ...(opts.geminiSchema ? { responseSchema: opts.geminiSchema } : {}),
+                    }
+                  : {}),
+              },
+            });
+          }
+
+          const text = (response.text ?? '').trim();
+          if (!text) {
+            throw new Error(`Gemini (${attempt.model}) returned empty output.`);
+          }
+          return {
+            text,
+            sources: extractGroundingSources(response),
+            modelUsed: attempt.model,
+            provider: 'gemini',
+          };
+        } catch (err) {
+          lastGeminiErr = err;
+          if (!isRetryableGeminiError(err) && !attempt.useSearch) {
+            throw err;
+          }
+        }
+      }
+      providerError = lastGeminiErr;
+    }
+  }
+
+  // 2. Try Ollama if configured (text + images)
   if (!isPdf && getOllamaConfig()) {
     try {
       const out = await callOllamaGenerate({
@@ -327,109 +493,112 @@ async function runUnifiedAI(opts: {
       });
       return { ...out, sources: [] };
     } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
+      providerError = err;
     }
   }
 
-  // 2. Try configured open-source cloud providers (Groq / OpenRouter / HuggingFace / OpenAI-compat)
-  if (!isPdf) {
-    for (const cfg of getOpenAICompatConfigs()) {
-      try {
-        const out = await callOpenAICompatGenerate(cfg, {
-          prompt: opts.prompt,
-          systemInstruction: opts.systemInstruction,
-          history: opts.history,
-          imageBase64,
-          imageMime,
-          jsonMode: opts.jsonMode,
-        });
-        return { ...out, sources: [] };
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }
-
-  // 3. Fast Gemini fallback (using gemini-3.1-flash-lite first to avoid 504 DEADLINE_EXCEEDED)
-  const ai = getGeminiClient();
-  if (!ai) {
-    const detail = errors.length > 0 ? ` Provider errors: ${errors.join(' | ')}` : '';
-    throw new Error(
-      `No AI provider is configured or reachable. Add OLLAMA_BASE_URL, GROQ_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY.${detail}`
-    );
-  }
-
-  const searchEnabled = Boolean(opts.wantsSearch) && process.env.GEMINI_SEARCH_ENABLED === 'true';
-  const attempts: Array<{ model: string; useSearch: boolean; delayMs: number }> = searchEnabled
-    ? [
-        { model: PRIMARY_GEMINI_MODEL, useSearch: true, delayMs: 0 },
-        { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
-        { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
-      ]
-    : [
-        { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
-        { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
-        { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 700 },
-      ];
-
-  let lastGeminiErr: unknown;
-  for (const attempt of attempts) {
-    if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+  // 3. Try configured cloud providers that handle the input type.
+  for (const cfg of getOpenAICompatConfigs()) {
+    const model = isPdf ? cfg.pdfModel : imageBase64 ? cfg.visionModel : cfg.textModel;
+    if (!model) continue;
     try {
-      let response;
-      if (opts.history && !opts.inlineData) {
-        const chat = ai.chats.create({
-          model: attempt.model,
-          history: opts.history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })),
-          config: {
-            ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
-            ...(attempt.useSearch ? { tools: [{ googleSearch: {} }] } : {}),
-          },
-        });
-        response = await chat.sendMessage({ message: opts.prompt });
-      } else {
-        const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
-        if (opts.inlineData) {
-          parts.push({ inlineData: opts.inlineData });
-        }
-        parts.push({ text: opts.prompt });
-        response = await ai.models.generateContent({
-          model: attempt.model,
-          contents: { parts },
-          config: {
-            ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
-            temperature: opts.jsonMode ? 0.2 : 0.6,
-            ...(attempt.useSearch
-              ? { tools: [{ googleSearch: {} }] }
-              : opts.jsonMode
-              ? {
-                  responseMimeType: 'application/json',
-                  ...(opts.geminiSchema ? { responseSchema: opts.geminiSchema } : {}),
-                }
-              : {}),
-          },
-        });
-      }
-
-      const text = (response.text ?? '').trim();
-      if (!text) {
-        throw new Error(`Gemini (${attempt.model}) returned empty output.`);
-      }
-      return {
-        text,
-        sources: extractGroundingSources(response),
-        modelUsed: attempt.model,
-        provider: 'gemini',
-      };
+      const out = await callOpenAICompatGenerate(cfg, model, {
+        prompt: opts.prompt,
+        systemInstruction: opts.systemInstruction,
+        history: opts.history,
+        imageBase64,
+        imageMime,
+        pdfBase64,
+        jsonMode: opts.jsonMode,
+      });
+      return { ...out, sources: [] };
     } catch (err) {
-      lastGeminiErr = err;
-      if (!isRetryableGeminiError(err) && !attempt.useSearch) {
-        throw err;
-      }
+      providerError = err;
     }
   }
 
-  throw lastGeminiErr;
+  // 4. Fast Gemini fallback (if not tried first)
+  if (!preferGemini) {
+    const ai = getGeminiClient();
+    if (!ai) {
+      if (providerError) throw providerError;
+      throw new Error('No AI provider is configured for this request.');
+    }
+
+    const searchEnabled = Boolean(opts.wantsSearch) && process.env.GEMINI_SEARCH_ENABLED === 'true';
+    const attempts: Array<{ model: string; useSearch: boolean; delayMs: number }> = searchEnabled
+      ? [
+          { model: PRIMARY_GEMINI_MODEL, useSearch: true, delayMs: 0 },
+          { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
+          { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
+        ]
+      : [
+          { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 0 },
+          { model: FALLBACK_GEMINI_MODEL, useSearch: false, delayMs: 300 },
+          { model: PRIMARY_GEMINI_MODEL, useSearch: false, delayMs: 700 },
+        ];
+
+    let lastGeminiErr: unknown;
+    for (const attempt of attempts) {
+      if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+      try {
+        let response;
+        if (opts.history && !opts.inlineData) {
+          const chat = ai.chats.create({
+            model: attempt.model,
+            history: opts.history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })),
+            config: {
+              ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+              ...(attempt.useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+            },
+          });
+          response = await chat.sendMessage({ message: opts.prompt });
+        } else {
+          const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+          if (opts.inlineData) {
+            parts.push({ inlineData: opts.inlineData });
+          }
+          parts.push({ text: opts.prompt });
+          const temperature = opts.temperature ?? (opts.jsonMode ? 0.2 : 0.6);
+          response = await ai.models.generateContent({
+            model: attempt.model,
+            contents: { parts },
+            config: {
+              ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+              temperature,
+              ...(attempt.useSearch
+                ? { tools: [{ googleSearch: {} }] }
+                : opts.jsonMode
+                ? {
+                    responseMimeType: 'application/json',
+                    ...(opts.geminiSchema ? { responseSchema: opts.geminiSchema } : {}),
+                  }
+                : {}),
+            },
+          });
+        }
+
+        const text = (response.text ?? '').trim();
+        if (!text) {
+          throw new Error(`Gemini (${attempt.model}) returned empty output.`);
+        }
+        return {
+          text,
+          sources: extractGroundingSources(response),
+          modelUsed: attempt.model,
+          provider: 'gemini',
+        };
+      } catch (err) {
+        lastGeminiErr = err;
+        if (!isRetryableGeminiError(err) && !attempt.useSearch) {
+          throw err;
+        }
+      }
+    }
+    providerError = lastGeminiErr;
+  }
+
+  throw providerError;
 }
 
 // Short in-memory cache for repeated text-only food nutrition queries (15 min TTL)
@@ -444,6 +613,69 @@ function detectMimeTypeFromBase64(base64: string, fallbackMime?: string, fileNam
   if (fileName && fileName.toLowerCase().endsWith('.pdf')) return 'application/pdf';
   if (fallbackMime && fallbackMime !== 'application/octet-stream') return fallbackMime;
   return 'image/jpeg';
+}
+
+// Apply Indian food portion sanity checks to prevent hallucinated large portions
+function applyPortionSanityChecks(items: unknown[]): unknown[] {
+  if (!Array.isArray(items)) return items;
+  
+  return items.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const obj = item as Record<string, unknown>;
+    const name = String(obj.name || '').toLowerCase().trim();
+    
+    // Check for exact matches first
+    let limit = INDIAN_FOOD_PORTION_LIMITS[name];
+    
+    // Check for partial matches (e.g., "coconut chutney" in "south indian coconut chutney")
+    if (!limit) {
+      for (const [key, value] of Object.entries(INDIAN_FOOD_PORTION_LIMITS)) {
+        if (name.includes(key) || key.includes(name)) {
+          limit = value;
+          break;
+        }
+      }
+    }
+    
+    if (limit) {
+      const defaultQty = Number(obj.defaultQuantity);
+      const defaultUnit = String(obj.defaultUnit || 'g');
+      const unitWeights = obj.unitWeights as Record<string, number> | undefined;
+      
+      // Calculate estimated grams
+      let estimatedGrams = 0;
+      if (defaultUnit === 'g' || defaultUnit === 'ml') {
+        estimatedGrams = defaultQty;
+      } else if (defaultUnit === 'kg') {
+        estimatedGrams = defaultQty * 1000;
+      } else if (unitWeights && unitWeights[defaultUnit]) {
+        estimatedGrams = defaultQty * unitWeights[defaultUnit];
+      } else if (unitWeights && unitWeights['g']) {
+        estimatedGrams = defaultQty * unitWeights['g'];
+      }
+      
+      // If estimated grams exceed max reasonable, scale down
+      if (estimatedGrams > limit.maxReasonableG) {
+        const scaleFactor = limit.maxReasonableG / estimatedGrams;
+        obj.defaultQuantity = Math.max(1, Number((defaultQty * scaleFactor).toFixed(1)));
+        
+        // Also scale unitWeights if they exist
+        if (unitWeights) {
+          const scaledWeights: Record<string, number> = {};
+          for (const [unit, weight] of Object.entries(unitWeights)) {
+            scaledWeights[unit] = Number((weight * scaleFactor).toFixed(1));
+          }
+          obj.unitWeights = scaledWeights;
+        }
+        
+        // Add a note about the adjustment
+        const existingNote = String(obj.servingNote || '');
+        obj.servingNote = `${existingNote} [Portion auto-adjusted from ~${Math.round(estimatedGrams)}g to ~${limit.maxReasonableG}g max for ${name}]`.trim();
+      }
+    }
+    
+    return obj;
+  });
 }
 
 function safeParseJson<T>(rawText: string, fallback: T): T {
@@ -470,10 +702,17 @@ function safeParseJson<T>(rawText: string, fallback: T): T {
 
 function formatAIError(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
+  const status = (err as { status?: number })?.status;
   if (msg.includes('No AI provider is configured')) {
     return { status: 503, message: msg };
   }
-  if (msg.includes('API_KEY_INVALID') || /invalid api key|api key.*invalid/i.test(msg)) {
+  if (status === 503) {
+    return {
+      status: 503,
+      message: 'The AI service is temporarily busy. Please try again in a moment.',
+    };
+  }
+  if (status === 401 || msg.includes('API_KEY_INVALID') || /invalid api key|api key.*invalid/i.test(msg)) {
     return {
       status: 403,
       message: 'AI API key was rejected. Please verify your key in .env or Render Environment Variables.',
@@ -488,7 +727,7 @@ function formatAIError(err: unknown): { status: number; message: string } {
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
     return {
       status: 429,
-      message: 'AI rate limit reached. Please wait a few seconds or configure GROQ_API_KEY / OLLAMA_BASE_URL.',
+      message: 'The AI service has reached its request limit. Please try again later.',
     };
   }
   if (msg.includes('504') || msg.toLowerCase().includes('deadline') || msg.toLowerCase().includes('timeout')) {
@@ -497,7 +736,7 @@ function formatAIError(err: unknown): { status: number; message: string } {
       message: 'AI model timed out. Try again or configure a faster provider (Groq / OpenRouter / Ollama).',
     };
   }
-  return { status: 500, message: `AI analysis failed: ${msg}` };
+  return { status: 500, message: 'The AI service could not process this request. Please try again.' };
 }
 
 export function createApiApp(options: { includeApiFallback?: boolean } = {}) {
@@ -553,6 +792,14 @@ export function createApiApp(options: { includeApiFallback?: boolean } = {}) {
         } catch {
           // Fall through to AI extraction if PDF is image-based or non-standard
         }
+        if (!process.env.GEMINI_API_KEY && !process.env.OPENROUTER_API_KEY) {
+          if (typeof rawText !== 'string' || !rawText.trim()) {
+            return res.status(422).json({
+              error: 'This PDF could not be read. Upload a screenshot or paste the report values.',
+            });
+          }
+          inlineData = undefined;
+        }
       }
 
       const profileSummary = profile
@@ -606,6 +853,11 @@ Return ONLY valid raw JSON (no markdown fences, concise strings) matching this e
           detectedFields.push(k);
         }
       }
+      if (inlineData?.mimeType === 'application/pdf' && out.provider === 'openrouter' && !detectedFields.length) {
+        return res.status(422).json({
+          error: 'This PDF could not be read. Upload a screenshot or paste the report values.',
+        });
+      }
       const fingerprint = buildCultReportFingerprint(cleanMetrics);
       const authRoadmap = computeAuthoritativeRoadmap(profile, cleanMetrics);
 
@@ -626,7 +878,7 @@ Return ONLY valid raw JSON (no markdown fences, concise strings) matching this e
     }
   });
 
-  // 2. AI Food & Meal Photo Auto-Calorie Scanner (Multi-Provider: Ollama / Open-Source / Gemini)
+  // 2. AI Food & Meal Photo Auto-Calorie Scanner (Gemini FIRST for Indian food accuracy, then fallbacks)
   app.post('/api/ai/analyze-food', async (req, res) => {
     try {
       const { query, imageBase64, mimeType } = req.body ?? {};
@@ -657,6 +909,22 @@ Return ONLY valid raw JSON (no markdown fences, concise strings) matching this e
 Analyze the ${imageBase64 ? 'meal photo' : 'food query'}${query ? `: "${query}"` : ''}.
 Identify ALL distinct food items visible or named (1 to 6 items).
 For EACH item provide realistic values STRICTLY PER 100 GRAMS plus natural portion estimate:
+
+CRITICAL PORTION GUIDELINES for Indian foods:
+- Chutneys (coconut, tomato, mint, coriander, peanut): 15-40g typical (1-2 tbsp), NEVER >80g
+- Podis/gunpowder: 5-15g typical (1 tsp), NEVER >30g
+- Idli: 50-70g each, 2-3 pieces typical
+- Dosa: 80-120g each, 1-2 pieces typical  
+- Vada: 40-60g each, 1-2 pieces typical
+- Sambar/rasam/dal: 120-200g per bowl, NEVER >300g
+- Curd/yogurt: 100-150g per bowl
+- Rice dishes (biryani, pulao, fried rice): 200-350g per plate
+- Rotis/chapatis: 30-40g each
+- Parathas: 80-120g each
+- Pickles/papads: 5-15g only
+- Ghee/oil: 5-10g per serving
+
+For EACH item provide:
 - name: short, clean food name (2-5 words max, NO explanations inside name)
 - category: one of "Indian Meal", "Protein", "Grain", "Fruit", "Vegetable", "Dairy", "Snack", "Beverage", "Fast Food", "Dessert", "Supplement"
 - caloriesPer100g, proteinPer100g, carbsPer100g, fatPer100g, fiberPer100g: numbers per 100g
@@ -689,11 +957,18 @@ CRITICAL: Return ONLY valid JSON with concise values, no markdown fences:
         inlineData,
         jsonMode: true,
         wantsSearch: true,
+        preferGeminiFirst: true, // Use Gemini first for best Indian food accuracy
+        temperature: 0.1, // Lower temperature for more consistent, deterministic results
       });
 
       const parsed = safeParseJson<{ items?: unknown[] }>(out.text, { items: [] });
+      let items = Array.isArray(parsed.items) ? parsed.items : [];
+      
+      // Apply Indian food portion sanity checks to prevent hallucinated large portions
+      items = applyPortionSanityChecks(items);
+
       const payload = {
-        items: Array.isArray(parsed.items) ? parsed.items : [],
+        items,
         sources: out.sources,
         provider: out.provider,
         model: out.modelUsed,
@@ -746,7 +1021,8 @@ Provide accurate calories and macro estimates for Indian & global dishes, exerci
 ${ctxLines.join('\n') || 'No logged stats yet.'}
 
 Response style:
-- Mobile-friendly, crisp, and actionable (short paragraphs or tight bullets).
+- Answer directly in short, plain-text sentences or paragraphs.
+- Avoid Markdown, formatting symbols, code blocks, and JSON.
 - Give exact numbers (grams, kcal, sets/reps, steps).
 - Never invent user logs that aren't provided in context.`;
 

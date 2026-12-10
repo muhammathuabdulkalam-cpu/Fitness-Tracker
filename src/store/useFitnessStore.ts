@@ -648,7 +648,7 @@ export function useFitnessStore() {
           const snapshot = await transaction.get(refDoc);
           const data = snapshot.data();
           const existingSessions = Array.isArray(data?.sessions) ? (data.sessions as StepSession[]) : [];
-          const updatedSessions = [safeSession, ...existingSessions].slice(0, 100);
+          const updatedSessions = [safeSession, ...existingSessions.filter((item) => item.id !== safeSession.id)].slice(0, 100);
           const mobileSteps = Math.max(0, Math.round(Number(data?.mobileSteps ?? 0)));
           const sessionSteps = updatedSessions.reduce(
             (acc, item) => acc + Math.max(0, Math.round(Number(item.steps) || 0)),

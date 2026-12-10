@@ -32,8 +32,11 @@ class StepTrackerModule : Module() {
         .putString(StepTrackerPrefs.SYNC_URL, syncUrl)
         .apply()
       val state = StepTrackerPrefs.state(context)
-      if (!state.contains("steps_$date")) state.edit().putInt("steps_$date", initialSteps.coerceIn(0, 300000)).apply()
-      state.edit()
+      val edit = state.edit()
+      if (!state.getBoolean(StepTrackerPrefs.TRACKING_ENABLED, false)) {
+        edit.remove(StepTrackerPrefs.LAST_SENSOR_COUNTER)
+      }
+      edit.putInt("steps_$date", maxOf(state.getInt("steps_$date", 0), initialSteps.coerceIn(0, 300000)))
         .putBoolean(StepTrackerPrefs.TRACKING_ENABLED, true)
         .putBoolean(StepTrackerPrefs.USER_PAUSED, false)
         .apply()

@@ -5,10 +5,8 @@ const {
 
 const withStepTracker = (config) => {
   config = withInfoPlist(config, (next) => {
-    next.modResults.NSHealthShareUsageDescription =
-      'AfzyFit reads your step total so it can sync to your dashboard.';
-    const modes = next.modResults.UIBackgroundModes ?? [];
-    if (!modes.includes('healthkit')) next.modResults.UIBackgroundModes = [...modes, 'healthkit'];
+    next.modResults.NSHealthShareUsageDescription ??=
+      'AfzyFit reads your steps while tracking is on and syncs them to your dashboard.';
     return next;
   });
 

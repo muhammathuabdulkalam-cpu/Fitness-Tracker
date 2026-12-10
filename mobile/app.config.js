@@ -11,8 +11,7 @@ module.exports = {
     bundleIdentifier: 'com.afzyfit.steptracker',
     supportsTablet: false,
     infoPlist: {
-      NSHealthShareUsageDescription: 'AfzyFit reads your daily step count to sync it with your dashboard.',
-      UIBackgroundModes: ['healthkit'],
+      NSHealthShareUsageDescription: 'AfzyFit reads your steps while tracking is on and syncs them to your dashboard.',
     },
   },
   android: {
@@ -45,6 +44,6 @@ module.exports = {
       projectId: firebaseAppConfig.projectId,
       firestoreDatabaseId: firebaseAppConfig.firestoreDatabaseId,
     },
-    stepTrackerApiUrl: process.env.EXPO_PUBLIC_STEP_TRACKER_API_URL || 'https://strideforge.onrender.com/api/step-tracker',
+    stepTrackerApiUrl: process.env.EXPO_PUBLIC_STEP_TRACKER_API_URL || 'https://fitness-tracker-8uda.onrender.com/api/step-tracker',
   },
 };

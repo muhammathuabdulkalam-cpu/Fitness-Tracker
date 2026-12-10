@@ -70,7 +70,10 @@ class StepCounterService : Service(), SensorEventListener {
       return START_NOT_STICKY
     }
 
-    StepTrackerPrefs.state(this).edit().putBoolean(StepTrackerPrefs.TRACKING_ENABLED, true).apply()
+    if (!StepTrackerPrefs.state(this).getBoolean(StepTrackerPrefs.TRACKING_ENABLED, false)) {
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
     startTrackingNotification()
     registerSensor()
     if (!registered) return START_NOT_STICKY
@@ -121,19 +124,17 @@ class StepCounterService : Service(), SensorEventListener {
     if (event.sensor.type != Sensor.TYPE_STEP_COUNTER || event.values.isEmpty()) return
     val rawCounter = event.values[0].toLong()
     val state = StepTrackerPrefs.state(this)
+    if (!state.getBoolean(StepTrackerPrefs.TRACKING_ENABLED, false)) return
     val date = LocalDate.now().toString()
     val stepKey = "steps_$date"
-    val previousCounter = state.getLong("last_sensor_counter", -1L)
-    val previousDate = state.getString("last_sensor_date", date)
+    val previousCounter = state.getLong(StepTrackerPrefs.LAST_SENSOR_COUNTER, -1L)
     val previousSteps = state.getInt(stepKey, 0)
     val nextSteps = when {
       previousCounter < 0 || rawCounter < previousCounter -> previousSteps
-      previousDate != date -> (previousSteps + (rawCounter - previousCounter).toInt()).coerceAtMost(300000)
       else -> (previousSteps + (rawCounter - previousCounter).toInt()).coerceAtMost(300000)
     }
     state.edit()
-      .putLong("last_sensor_counter", rawCounter)
-      .putString("last_sensor_date", date)
+      .putLong(StepTrackerPrefs.LAST_SENSOR_COUNTER, rawCounter)
       .putInt(stepKey, nextSteps)
       .apply()
 
@@ -197,7 +198,7 @@ class StepCounterService : Service(), SensorEventListener {
   }
 
   private fun syncSteps(trackerActive: Boolean) {
-    if (!syncing.compareAndSet(false, true)) return
+    if (trackerActive && !syncing.compareAndSet(false, true)) return
     network.execute {
       try {
         val secure = StepTrackerPrefs.secure(this)
@@ -215,7 +216,7 @@ class StepCounterService : Service(), SensorEventListener {
       } catch (_: Exception) {
         // Keep counting offline. The next periodic attempt sends the latest total.
       } finally {
-        syncing.set(false)
+        if (trackerActive) syncing.set(false)
       }
     }
   }
