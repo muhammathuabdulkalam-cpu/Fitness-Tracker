@@ -11,6 +11,7 @@ internal object StepTrackerPrefs {
   const val TRACKING_ENABLED = "tracking_enabled"
   const val LAST_SENSOR_COUNTER = "last_sensor_counter"
   const val USER_PAUSED = "user_paused"
+  const val USE_HEALTH_CONNECT = "use_health_connect"
   const val UID = "uid"
   const val REFRESH_TOKEN = "refresh_token"
   const val API_KEY = "api_key"
