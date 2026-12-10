@@ -713,19 +713,31 @@ export function useFitnessStore() {
 
   const createStepTrackerPairing = useCallback(async () => {
     if (!user) throw new Error('Sign in before pairing the step tracker app.');
-    const response = await fetch('/api/step-tracker/pairings', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${await user.getIdToken()}`,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-    });
-    const result = await response.json().catch(() => ({})) as { code?: string; expiresAtMs?: number; error?: string };
-    if (!response.ok || !result.code || !result.expiresAtMs) {
-      throw new Error(result.error || 'Could not create a phone pairing code. Please try again.');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch('/api/step-tracker/pairings', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${await user.getIdToken()}`,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+        signal: controller.signal,
+      });
+      const result = await response.json().catch(() => ({})) as { code?: string; expiresAtMs?: number; error?: string };
+      if (!response.ok || !result.code || !result.expiresAtMs) {
+        throw new Error(result.error || 'Could not create a phone pairing code. Please try again.');
+      }
+      return { code: result.code, expiresAtMs: result.expiresAtMs };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('Pairing request timed out (server waking up or Firestore quota limit). Please try again after 1:30 PM IST.');
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
     }
-    return { code: result.code, expiresAtMs: result.expiresAtMs };
   }, [user]);
 
   const addFoodLog = useCallback(
